@@ -49,6 +49,31 @@ void dbmanager::connectDatabase()
         "  auth_date DATETIME DEFAULT CURRENT_TIMESTAMP"
         ");"
     );
+    initQuery.exec(
+        "CREATE TABLE IF NOT EXISTS telegram_users_categories ("
+        "  IDTUC INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  IDTgUsers INTEGER NOT NULL,"
+        "  IDCategory INTEGER NOT NULL,"
+        "  Active BOOLEAN DEFAULT 1"
+        ");"
+    );
+
+    // Миграция таблицы tasks: добавление полей для повторения уведомлений
+    QSqlQuery checkColQuery(m_db);
+    checkColQuery.exec("PRAGMA table_info(tasks)");
+    QSet<QString> taskCols;
+    while (checkColQuery.next()) {
+        taskCols.insert(checkColQuery.value("name").toString().toLower());
+    }
+    if (!taskCols.contains("repeat_type")) {
+        initQuery.exec("ALTER TABLE tasks ADD COLUMN repeat_type INTEGER DEFAULT 0");
+    }
+    if (!taskCols.contains("repeat_value")) {
+        initQuery.exec("ALTER TABLE tasks ADD COLUMN repeat_value TEXT DEFAULT ''");
+    }
+    if (!taskCols.contains("last_notified")) {
+        initQuery.exec("ALTER TABLE tasks ADD COLUMN last_notified DATETIME DEFAULT NULL");
+    }
 
     qDebug() << "Путь к БД:" << QFileInfo(m_db.databaseName()).absoluteFilePath();
     qDebug() << "База данных успешно подключена!";
@@ -127,6 +152,10 @@ void dbmanager::UpdateTasks(QVector<task> &tasks, int orderProjectId)
         "  t.is_completed, "
         "  t.deadline, "
         "  t.tags "
+        "  t.tags, "
+        "  t.repeat_type, "
+        "  t.repeat_value, "
+        "  t.last_notified "
         "FROM tasks t "
         "LEFT JOIN task_order o "
         "  ON o.task_id = t.id AND o.project_id = :order_pid "
@@ -151,6 +180,9 @@ void dbmanager::UpdateTasks(QVector<task> &tasks, int orderProjectId)
         taskNew.is_completed = query.value("is_completed").toBool();
         taskNew.deadline = query.value("deadline").toDateTime();
         taskNew.tags = query.value("tags").toString();
+        taskNew.repeat_type = query.value("repeat_type").toInt();
+        taskNew.repeat_value = query.value("repeat_value").toString();
+        taskNew.last_notified = query.value("last_notified").toDateTime();
 
         tasks.push_back(taskNew);
     }
@@ -160,6 +192,7 @@ bool dbmanager::GetTaskById(int id, task &outTask)
 {
     QSqlQuery query(m_db);
     query.prepare("SELECT id, project_id, title, is_completed, deadline, tags FROM tasks WHERE id = :id LIMIT 1");
+    query.prepare("SELECT id, project_id, title, is_completed, deadline, tags, repeat_type, repeat_value, last_notified FROM tasks WHERE id = :id LIMIT 1");
     query.bindValue(":id", id);
     if (query.exec() && query.next()) {
         outTask.id = query.value("id").toInt();
@@ -168,6 +201,9 @@ bool dbmanager::GetTaskById(int id, task &outTask)
         outTask.is_completed = query.value("is_completed").toBool();
         outTask.deadline = query.value("deadline").toDateTime();
         outTask.tags = query.value("tags").toString();
+        outTask.repeat_type = query.value("repeat_type").toInt();
+        outTask.repeat_value = query.value("repeat_value").toString();
+        outTask.last_notified = query.value("last_notified").toDateTime();
         return true;
     }
     return false;
@@ -210,14 +246,21 @@ QVector<QString> dbmanager::GetListNameProjects()
 void dbmanager::AddTaskToDB(task newTask)
 {
     QSqlQuery query;
+    QSqlQuery query(m_db);
 
     query.prepare("INSERT INTO tasks (title, project_id, tags, deadline) "
                   "VALUES (:title, :project_id, :tags, :deadline)");
+    query.prepare("INSERT INTO tasks (title, project_id, tags, deadline, repeat_type, repeat_value, last_notified) "
+                  "VALUES (:title, :project_id, :tags, :deadline, :repeat_type, :repeat_value, :last_notified)");
 
     query.bindValue(":title", newTask.title);
     query.bindValue(":project_id", newTask.project_id);
     query.bindValue(":tags", newTask.tags);
     query.bindValue(":deadline", newTask.deadline);
+    query.bindValue(":deadline", newTask.deadline.isValid() ? newTask.deadline : QVariant(QMetaType(QMetaType::QDateTime)));
+    query.bindValue(":repeat_type", newTask.repeat_type);
+    query.bindValue(":repeat_value", newTask.repeat_value);
+    query.bindValue(":last_notified", newTask.last_notified.isValid() ? newTask.last_notified : QVariant(QMetaType(QMetaType::QDateTime)));
 
     if (!query.exec()) {
         qDebug() << "INSERT Error:" << query.lastError().text();
@@ -236,16 +279,23 @@ void dbmanager::AddTaskToDB(task newTask)
 void dbmanager::UpdateTaskChanged(task t)
 {
     QSqlQuery query;
+    QSqlQuery query(m_db);
 
     query.prepare("UPDATE tasks SET "
                   "title = :title,"
                   "tags = :tags,"
                   "deadline = :deadline"
+                  "deadline = :deadline,"
+                  "repeat_type = :repeat_type,"
+                  "repeat_value = :repeat_value"
                   " WHERE id = :id");
 
     query.bindValue(":title", t.title);
     query.bindValue(":tags", t.tags);
     query.bindValue(":deadline", t.deadline);
+    query.bindValue(":deadline", t.deadline.isValid() ? t.deadline : QVariant(QMetaType(QMetaType::QDateTime)));
+    query.bindValue(":repeat_type", t.repeat_type);
+    query.bindValue(":repeat_value", t.repeat_value);
     query.bindValue(":id", t.id);
 
     if(!query.exec())
@@ -253,6 +303,17 @@ void dbmanager::UpdateTaskChanged(task t)
         qDebug() << "UPDATE Error:" << query.lastError().text();
     }
     else return;
+}
+
+void dbmanager::UpdateTaskLastNotified(int taskId, const QDateTime &dt)
+{
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE tasks SET last_notified = :last_notified WHERE id = :id");
+    query.bindValue(":last_notified", dt.isValid() ? dt : QVariant(QMetaType(QMetaType::QDateTime)));
+    query.bindValue(":id", taskId);
+    if (!query.exec()) {
+        qDebug() << "UpdateTaskLastNotified Error:" << query.lastError().text();
+    }
 }
 
 void dbmanager::DeleteTaskFromDB(task t)
@@ -656,4 +717,86 @@ bool dbmanager::IsTelegramUserAuthorized(qint64 chatId)
         return query.value(0).toInt() > 0;
     }
     return false;
+}
+
+int dbmanager::GetTelegramUserIdByChatId(qint64 chatId)
+{
+    QSqlQuery query(m_db);
+    query.prepare("SELECT id FROM telegram_users WHERE chat_id = :chat_id LIMIT 1");
+    query.bindValue(":chat_id", chatId);
+    if (query.exec() && query.next()) {
+        return query.value("id").toInt();
+    }
+    return -1;
+}
+
+bool dbmanager::IsCategoryActiveForTelegramUser(qint64 chatId, int categoryId)
+{
+    int userId = GetTelegramUserIdByChatId(chatId);
+    if (userId <= 0) return true;
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT Active FROM telegram_users_categories WHERE IDTgUsers = :userId AND IDCategory = :categoryId");
+    query.bindValue(":userId", userId);
+    query.bindValue(":categoryId", categoryId);
+
+    if (query.exec() && query.next()) {
+        return query.value("Active").toBool();
+    }
+
+    // Если нет записи в telegram_users_categories по пользователю телеграма и категории - значит запись добавляется и автоматически активна
+    QSqlQuery insertQuery(m_db);
+    insertQuery.prepare("INSERT INTO telegram_users_categories (IDTgUsers, IDCategory, Active) VALUES (:userId, :categoryId, 1)");
+    insertQuery.bindValue(":userId", userId);
+    insertQuery.bindValue(":categoryId", categoryId);
+    insertQuery.exec();
+
+    return true;
+}
+
+bool dbmanager::SetCategoryActiveForTelegramUser(qint64 chatId, int categoryId, bool active)
+{
+    int userId = GetTelegramUserIdByChatId(chatId);
+    if (userId <= 0) return false;
+
+    QSqlQuery checkQuery(m_db);
+    checkQuery.prepare("SELECT IDTUC FROM telegram_users_categories WHERE IDTgUsers = :userId AND IDCategory = :categoryId");
+    checkQuery.bindValue(":userId", userId);
+    checkQuery.bindValue(":categoryId", categoryId);
+
+    if (checkQuery.exec() && checkQuery.next()) {
+        QSqlQuery updateQuery(m_db);
+        updateQuery.prepare("UPDATE telegram_users_categories SET Active = :active WHERE IDTgUsers = :userId AND IDCategory = :categoryId");
+        updateQuery.bindValue(":active", active ? 1 : 0);
+        updateQuery.bindValue(":userId", userId);
+        updateQuery.bindValue(":categoryId", categoryId);
+        return updateQuery.exec();
+    } else {
+        QSqlQuery insertQuery(m_db);
+        insertQuery.prepare("INSERT INTO telegram_users_categories (IDTgUsers, IDCategory, Active) VALUES (:userId, :categoryId, :active)");
+        insertQuery.bindValue(":userId", userId);
+        insertQuery.bindValue(":categoryId", categoryId);
+        insertQuery.bindValue(":active", active ? 1 : 0);
+        return insertQuery.exec();
+    }
+}
+
+bool dbmanager::ToggleCategoryActiveForTelegramUser(qint64 chatId, int categoryId)
+{
+    bool current = IsCategoryActiveForTelegramUser(chatId, categoryId);
+    bool next = !current;
+    SetCategoryActiveForTelegramUser(chatId, categoryId, next);
+    return next;
+}
+
+QVector<qint64> dbmanager::GetTelegramSubscribersForCategory(int categoryId)
+{
+    QVector<qint64> result;
+    QVector<qint64> allSubs = GetTelegramSubscribers();
+    for (qint64 cid : allSubs) {
+        if (categoryId <= 0 || IsCategoryActiveForTelegramUser(cid, categoryId)) {
+            result.append(cid);
+        }
+    }
+    return result;
 }

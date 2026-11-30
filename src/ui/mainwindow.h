@@ -24,6 +24,10 @@
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QTimer>
+#include <QTimeEdit>
+#include <QSpinBox>
+#include <QLabel>
+
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -44,6 +48,11 @@ public:
     void UpdateSettings();
     void UpdateCategorySettings();
     void ReorderTasks(QList<taskItem*> items, int projectId);
+
+    bool isSavedMinimized() const;
+    void showWindow();
+    void hideWindow();
+    void saveWindowState(bool minimized);
 private slots:
     void onTaskOrderChanged();
 protected:
@@ -73,6 +82,12 @@ private:
     QComboBox *categoryCombo;
     QDateTimeEdit *deadlineInput;
     QPushButton *btnCalendar;
+    QComboBox *repeatCombo = nullptr;
+    QWidget *repeatDetailsWidget = nullptr;
+    QTimeEdit *repeatTimeEdit = nullptr;
+    QComboBox *repeatDayOfWeekCombo = nullptr;
+    QSpinBox *repeatDayOfMonthSpin = nullptr;
+    QLabel *repeatDetailsLabel = nullptr;
     QHBoxLayout *tabsLayout;
     QButtonGroup *m_filterGroup;
 
@@ -82,7 +97,7 @@ private:
     TelegramDialog *m_telegramDialog = nullptr;
     QVector<INotifier*> m_notifiers; // Список полиморфных уведомителей (INotifier*)
 
-    void SendMesToNotifiers(const QString &mes);
+    void SendMesToNotifiers(const QString &mes, int projectId = -1);
     void onTelegramButtonOnClick();
 
     //перемещение окна

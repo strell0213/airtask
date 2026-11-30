@@ -97,6 +97,9 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    if (m_settingManager) {
+        m_settingManager->SetWindowMinimized(!isVisible() || isMinimized());
+    }
     qDeleteAll(m_notifiers);
     m_notifiers.clear();
     delete m_settingManager;
@@ -104,18 +107,42 @@ MainWindow::~MainWindow()
     delete ui;
 }
 
+bool MainWindow::isSavedMinimized() const
+{
+    if (m_settingManager) {
+        return m_settingManager->GetWindowMinimized();
+    }
+    return false;
+}
+
+void MainWindow::showWindow()
+{
+    saveWindowState(false);
+    show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::hideWindow()
+{
+    saveWindowState(true);
+    hide();
+}
+
+void MainWindow::saveWindowState(bool minimized)
+{
+    if (m_settingManager) {
+        m_settingManager->SetWindowMinimized(minimized);
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent *event) {
     // Проверяем, активна ли иконка в трее
     if (m_traymanager->checkIcon()) {
-
-        // Скрываем окно с экрана
-        this->hide();
-
-        // Важный момент: говорим системе "игнорируй это событие".
-        // Окно не будет уничтожено, оно просто станет невидимым.
+        hideWindow();
         event->ignore();
     } else {
-        // Если трея нет (по какой-то причине), просто закрываемся штатно
+        saveWindowState(!isVisible() || isMinimized());
         event->accept();
     }
 }
@@ -223,60 +250,195 @@ void MainWindow::initMainWindow()
 
 void MainWindow::initAddLayout()
 {
-    // Контейнер для формы ввода
+    // Контейнер для формы ввода в виде карточки
     inputContainer = new QWidget(this);
     inputContainer->setObjectName("inputContainer");
     inputContainer->setVisible(false); // Скрыт при запуске
 
     QVBoxLayout *inputLayout = new QVBoxLayout(inputContainer);
-    inputLayout->setContentsMargins(0, 0, 0, 10);
+    inputLayout->setContentsMargins(12, 12, 12, 12);
+    inputLayout->setSpacing(8);
 
-    // Поле ввода текста задачи
-    taskInput = new QLineEdit(this);
-    taskInput->setPlaceholderText("Add a new task...");
+    // Заголовок карточки
+    QLabel *headerLabel = new QLabel("Новая задача", inputContainer);
+    headerLabel->setObjectName("inputHeaderLabel");
+    headerLabel->setStyleSheet("color: #a0a6b2; font-size: 13px; font-weight: bold; margin-bottom: 2px;");
+    inputLayout->addWidget(headerLabel);
+
+    // 1. Поле ввода текста задачи
+    taskInput = new QLineEdit(inputContainer);
+    taskInput->setPlaceholderText("Что нужно сделать?..");
+    taskInput->setToolTip("Название задачи");
     taskInput->setObjectName("taskInput");
-    taskInput->setMinimumWidth(0);
+    taskInput->setClearButtonEnabled(true);
+    connect(taskInput, &QLineEdit::returnPressed, this, &MainWindow::onAddTaskButtonToDBOnClick);
+    inputLayout->addWidget(taskInput);
 
-    // Поле для метки/лейбла
-    labelInput = new QLineEdit(this);
-    labelInput->setPlaceholderText("Label");
+    // 2. Строка Категория + Метка (тег)
+    QHBoxLayout *catTagLayout = new QHBoxLayout();
+    catTagLayout->setSpacing(8);
+
+    categoryCombo = new QComboBox(inputContainer);
+    categoryCombo->setObjectName("categoryCombo");
+    categoryCombo->setEditable(true);
+    if (categoryCombo->lineEdit()) {
+        categoryCombo->lineEdit()->setPlaceholderText("Категория...");
+    }
+    categoryCombo->setToolTip("Выберите категорию из списка или введите новую");
+    categoryCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    loadProjectsAddComboBox();
+
+    labelInput = new QLineEdit(inputContainer);
     labelInput->setObjectName("labelInput");
-    labelInput->setMinimumWidth(0);
+    labelInput->setPlaceholderText("Метка (тег)...");
+    labelInput->setToolTip("Метка задачи для быстрой фильтрации (например: Важно, Дом, Покупки)");
+    labelInput->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
-    deadlineInput = new QDateTimeEdit(this);
+    catTagLayout->addWidget(categoryCombo, 1);
+    catTagLayout->addWidget(labelInput, 1);
+    inputLayout->addLayout(catTagLayout);
+
+    // 3. Строка Дедлайна
+    QHBoxLayout *deadlineLayout = new QHBoxLayout();
+    deadlineLayout->setSpacing(6);
+
+    QLabel *dlLabel = new QLabel("⏰ Дедлайн:", inputContainer);
+    dlLabel->setStyleSheet("color: #8c93a0; font-size: 12px; font-weight: 500;");
+
+    deadlineInput = new QDateTimeEdit(inputContainer);
     deadlineInput->setObjectName("deadlineInput");
     deadlineInput->setReadOnly(true);
     deadlineInput->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    deadlineInput->setDisplayFormat("dd-MMM-yy HH:mm");
-    deadlineInput->setDate(QDate::currentDate());
-    deadlineInput->setMinimumWidth(0);
+    deadlineInput->setDisplayFormat("dd.MM.yyyy HH:mm");
+    deadlineInput->setDateTime(QDateTime::currentDateTime().addDays(1));
+    deadlineInput->setToolTip("Срок выполнения задачи");
+    deadlineInput->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
-    btnCalendar = new QPushButton("📅", this);
-    btnCalendar->setFixedWidth(30);
-
+    btnCalendar = new QPushButton("📅", inputContainer);
+    btnCalendar->setObjectName("btnCalendar");
+    btnCalendar->setFixedSize(32, 32);
+    btnCalendar->setToolTip("Выбрать дату и время в календаре");
+    btnCalendar->setCursor(Qt::PointingHandCursor);
     connect(btnCalendar, &QPushButton::clicked, this, &MainWindow::ShowDatePickerPopup);
 
-    QHBoxLayout *deadlineLayout = new QHBoxLayout();
-    deadlineLayout->addWidget(deadlineInput);
+    deadlineLayout->addWidget(dlLabel);
+    deadlineLayout->addWidget(deadlineInput, 1);
     deadlineLayout->addWidget(btnCalendar);
+    inputLayout->addLayout(deadlineLayout);
 
-    // Выбор категории (Work/Personal)
-    categoryCombo = new QComboBox(this);
-    categoryCombo->setEditable(true);
-    categoryCombo->setMinimumWidth(0);
-    loadProjectsAddComboBox();
+    // 4. Строка повторения уведомления
+    QHBoxLayout *repeatLayout = new QHBoxLayout();
+    repeatLayout->setSpacing(6);
 
-    QPushButton *addbutton = new QPushButton("Add",this);
+    QLabel *repLabel = new QLabel("🔔 Повтор:", inputContainer);
+    repLabel->setStyleSheet("color: #8c93a0; font-size: 12px; font-weight: 500;");
+
+    repeatCombo = new QComboBox(inputContainer);
+    repeatCombo->setObjectName("repeatCombo");
+    repeatCombo->setToolTip("Частота повторения уведомления для задачи");
+    repeatCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    repeatCombo->addItem("По стандарту");             // 0
+    repeatCombo->addItem("Каждые 10 минут");          // 1
+    repeatCombo->addItem("Каждые 30 минут");          // 2
+    repeatCombo->addItem("Каждый час");               // 3
+    repeatCombo->addItem("Каждые 3 часа");            // 4
+    repeatCombo->addItem("Каждый день");              // 5
+    repeatCombo->addItem("Каждую неделю");            // 6
+    repeatCombo->addItem("Каждый месяц");             // 7
+
+    repeatLayout->addWidget(repLabel);
+    repeatLayout->addWidget(repeatCombo, 1);
+    inputLayout->addLayout(repeatLayout);
+
+    // 4b. Дополнительные параметры повтора (время, день недели, число месяца)
+    repeatDetailsWidget = new QWidget(inputContainer);
+    repeatDetailsWidget->setObjectName("repeatDetailsWidget");
+    repeatDetailsWidget->setVisible(false);
+
+    QHBoxLayout *repeatDetailsLayout = new QHBoxLayout(repeatDetailsWidget);
+    repeatDetailsLayout->setContentsMargins(0, 0, 0, 0);
+    repeatDetailsLayout->setSpacing(6);
+
+    repeatDetailsLabel = new QLabel("Время:", repeatDetailsWidget);
+    repeatDetailsLabel->setStyleSheet("color: #8c93a0; font-size: 12px;");
+
+    repeatDayOfWeekCombo = new QComboBox(repeatDetailsWidget);
+    repeatDayOfWeekCombo->setObjectName("repeatDayOfWeekCombo");
+    repeatDayOfWeekCombo->setToolTip("День недели для еженедельного уведомления");
+    repeatDayOfWeekCombo->addItem("Понедельник", 1);
+    repeatDayOfWeekCombo->addItem("Вторник", 2);
+    repeatDayOfWeekCombo->addItem("Среда", 3);
+    repeatDayOfWeekCombo->addItem("Четверг", 4);
+    repeatDayOfWeekCombo->addItem("Пятница", 5);
+    repeatDayOfWeekCombo->addItem("Суббота", 6);
+    repeatDayOfWeekCombo->addItem("Воскресенье", 7);
+
+    repeatDayOfMonthSpin = new QSpinBox(repeatDetailsWidget);
+    repeatDayOfMonthSpin->setObjectName("repeatDayOfMonthSpin");
+    repeatDayOfMonthSpin->setToolTip("Число месяца для ежемесячного уведомления");
+    repeatDayOfMonthSpin->setRange(1, 31);
+    repeatDayOfMonthSpin->setValue(QDate::currentDate().day());
+    repeatDayOfMonthSpin->setSuffix("-е число");
+
+    repeatTimeEdit = new QTimeEdit(repeatDetailsWidget);
+    repeatTimeEdit->setObjectName("repeatTimeEdit");
+    repeatTimeEdit->setDisplayFormat("HH:mm");
+    repeatTimeEdit->setTime(QTime::currentTime());
+    repeatTimeEdit->setToolTip("Время срабатывания уведомления");
+
+    repeatDetailsLayout->addWidget(repeatDetailsLabel);
+    repeatDetailsLayout->addWidget(repeatDayOfWeekCombo);
+    repeatDetailsLayout->addWidget(repeatDayOfMonthSpin);
+    repeatDetailsLayout->addWidget(repeatTimeEdit, 1);
+
+    inputLayout->addWidget(repeatDetailsWidget);
+
+    connect(repeatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (idx == 5) { // Каждый день
+            repeatDetailsWidget->setVisible(true);
+            repeatDetailsLabel->setText("Время:");
+            repeatDayOfWeekCombo->setVisible(false);
+            repeatDayOfMonthSpin->setVisible(false);
+            repeatTimeEdit->setVisible(true);
+        } else if (idx == 6) { // Каждую неделю
+            repeatDetailsWidget->setVisible(true);
+            repeatDetailsLabel->setText("День и время:");
+            repeatDayOfWeekCombo->setVisible(true);
+            repeatDayOfMonthSpin->setVisible(false);
+            repeatTimeEdit->setVisible(true);
+        } else if (idx == 7) { // Каждый месяц
+            repeatDetailsWidget->setVisible(true);
+            repeatDetailsLabel->setText("Число и время:");
+            repeatDayOfWeekCombo->setVisible(false);
+            repeatDayOfMonthSpin->setVisible(true);
+            repeatTimeEdit->setVisible(true);
+        } else {
+            repeatDetailsWidget->setVisible(false);
+        }
+    });
+
+    // 5. Кнопки Добавить и Отмена
+    QHBoxLayout *buttonsLayout = new QHBoxLayout();
+    buttonsLayout->setSpacing(8);
+
+    QPushButton *cancelButton = new QPushButton("Отмена", inputContainer);
+    cancelButton->setObjectName("PBCancelAddTask");
+    cancelButton->setCursor(Qt::PointingHandCursor);
+    cancelButton->setToolTip("Закрыть форму добавления (Esc)");
+    connect(cancelButton, &QPushButton::clicked, this, [this]() {
+        inputContainer->setVisible(false);
+    });
+
+    QPushButton *addbutton = new QPushButton("➕ Добавить задачу", inputContainer);
     addbutton->setObjectName("PBAddTaskToDB");
-    addbutton->setFixedSize(70, 35); // Квадратная кнопка
+    addbutton->setCursor(Qt::PointingHandCursor);
+    addbutton->setToolTip("Добавить задачу в список (Enter)");
     connect(addbutton, &QPushButton::clicked, this, &MainWindow::onAddTaskButtonToDBOnClick);
 
-    // Добавляем всё в лайаут формы
-    inputLayout->addWidget(taskInput);
-    inputLayout->addWidget(labelInput);
-    inputLayout->addWidget(categoryCombo);
-    inputLayout->addLayout(deadlineLayout);
-    inputLayout->addWidget(addbutton);
+    buttonsLayout->addStretch();
+    buttonsLayout->addWidget(cancelButton);
+    buttonsLayout->addWidget(addbutton);
+    inputLayout->addLayout(buttonsLayout);
 
     // Добавляем форму в основной лайаут (между заголовком и списком)
     mainLayout->insertWidget(1, inputContainer);
@@ -569,7 +731,12 @@ void MainWindow::onAddTaskButtonOnClick()
         loadProjectsAddComboBox();
         taskInput->clear();
         labelInput->clear();
-        deadlineInput->setDateTime(QDateTime::currentDateTime());
+        deadlineInput->setDateTime(QDateTime::currentDateTime().addDays(1));
+        if (repeatCombo) repeatCombo->setCurrentIndex(0);
+        if (repeatTimeEdit) repeatTimeEdit->setTime(QTime::currentTime());
+        if (repeatDayOfMonthSpin) repeatDayOfMonthSpin->setValue(QDate::currentDate().day());
+        if (repeatDayOfWeekCombo) repeatDayOfWeekCombo->setCurrentIndex(QDate::currentDate().dayOfWeek() - 1);
+        if (repeatDetailsWidget) repeatDetailsWidget->setVisible(false);
         inputContainer->setVisible(true);
         taskInput->setFocus();
     }
@@ -589,6 +756,23 @@ void MainWindow::onAddTaskButtonToDBOnClick()
     addtask.tags = labelInput->text().trimmed();
     addtask.deadline = deadlineInput->dateTime();
 
+    int repeatIdx = repeatCombo ? repeatCombo->currentIndex() : 0;
+    addtask.repeat_type = repeatIdx;
+    QString repeatVal;
+    if (repeatIdx == 5) { // Каждый день
+        repeatVal = repeatTimeEdit ? repeatTimeEdit->time().toString("HH:mm") : "12:00";
+    } else if (repeatIdx == 6) { // Каждую неделю
+        int dayOfWeek = repeatDayOfWeekCombo ? repeatDayOfWeekCombo->currentData().toInt() : 1;
+        QString tStr = repeatTimeEdit ? repeatTimeEdit->time().toString("HH:mm") : "12:00";
+        repeatVal = QString("%1;%2").arg(dayOfWeek).arg(tStr);
+    } else if (repeatIdx == 7) { // Каждый месяц
+        int dayOfMonth = repeatDayOfMonthSpin ? repeatDayOfMonthSpin->value() : 1;
+        QString tStr = repeatTimeEdit ? repeatTimeEdit->time().toString("HH:mm") : "12:00";
+        repeatVal = QString("%1;%2").arg(dayOfMonth).arg(tStr);
+    }
+    addtask.repeat_value = repeatVal;
+    addtask.last_notified = QDateTime::currentDateTime();
+
     if (!addtask.title.isEmpty()) {
         m_dbmanager->AddTaskToDB(addtask);
         if (m_telegramBot) {
@@ -600,6 +784,8 @@ void MainWindow::onAddTaskButtonToDBOnClick()
     labelInput->clear();
     categoryCombo->setCurrentIndex(-1);
     categoryCombo->setEditText("");
+    if (repeatCombo) repeatCombo->setCurrentIndex(0);
+    if (repeatDetailsWidget) repeatDetailsWidget->setVisible(false);
     inputContainer->setVisible(false);
     UpdateAllList();
 }
@@ -856,10 +1042,11 @@ void MainWindow::ShowAirTaskContextMenu(const QPoint &pos)
     QMenu contextMenu;
 
     contextMenu.addAction("Свернуть", [this]() {
-        this->hide();
+        this->hideWindow();
     });
 
     contextMenu.addAction("Выход", [this]() {
+        this->saveWindowState(!this->isVisible() || this->isMinimized());
         QCoreApplication::quit();
     });
 
@@ -918,32 +1105,107 @@ void MainWindow::CheckDeadlines()
     }
 
     QDateTime now = QDateTime::currentDateTime();
-
     QList<int> minutes = {60, 30, 0};
 
     for(const task t : m_task)
     {
-        if (!t.deadline.isValid()) continue;
         if (t.is_completed) continue;
 
-        int minuteLeft = now.secsTo(t.deadline) / 60;
-
-        for (int minute : minutes)
+        // 1. Стандартная обработка (По стандарту - 0)
+        if (t.repeat_type == 0)
         {
-            if (m_notifiedTasks[t.id].contains(minute)) continue;
+            if (!t.deadline.isValid()) continue;
 
-            if(minuteLeft <= minute && minuteLeft > minute - 10)
+            int minuteLeft = now.secsTo(t.deadline) / 60;
+
+            for (int minute : minutes)
             {
-                QString mes;
+                if (m_notifiedTasks[t.id].contains(minute)) continue;
 
-                if (minute == 0)
-                    mes = QString("«%1» — дедлайн сейчас!").arg(t.title);
-                else
-                    mes = QString("«%1» через %2 мин").arg(t.title).arg(minute);
+                if(minuteLeft <= minute && minuteLeft > minute - 10)
+                {
+                    QString mes;
 
-                SendMesToNotifiers(mes);
+                    if (minute == 0)
+                        mes = QString("«%1» — дедлайн сейчас!").arg(t.title);
+                    else
+                        mes = QString("«%1» через %2 мин").arg(t.title).arg(minute);
 
-                m_notifiedTasks[t.id].insert(minute);
+                    SendMesToNotifiers(mes, t.project_id);
+                    m_notifiedTasks[t.id].insert(minute);
+                }
+            }
+        }
+        else
+        {
+            // Повторные напоминания разрешены только после дедлайна или без дедлайна.
+            if (t.deadline.isValid() && now < t.deadline) continue;
+
+            // 2. Обработка повторения уведомления
+            bool shouldNotify = false;
+            int intervalMinutes = 0;
+
+            if (t.repeat_type == 1) intervalMinutes = 10;       // Каждые 10 минут
+            else if (t.repeat_type == 2) intervalMinutes = 30;  // Каждые 30 минут
+            else if (t.repeat_type == 3) intervalMinutes = 60;  // Каждый час
+            else if (t.repeat_type == 4) intervalMinutes = 180; // Каждые 3 часа
+
+            if (intervalMinutes > 0)
+            {
+                if (!t.last_notified.isValid()) {
+                    shouldNotify = true;
+                } else {
+                    qint64 secsSince = t.last_notified.secsTo(now);
+                    if (secsSince >= intervalMinutes * 60) {
+                        shouldNotify = true;
+                    }
+                }
+            }
+            else if (t.repeat_type == 5) // Каждый день (HH:mm)
+            {
+                QTime targetTime = QTime::fromString(t.repeat_value, "HH:mm");
+                if (targetTime.isValid()) {
+                    if (now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
+                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
+                            shouldNotify = true;
+                        }
+                    }
+                }
+            }
+            else if (t.repeat_type == 6) // Каждую неделю (деньНедели;HH:mm)
+            {
+                QStringList parts = t.repeat_value.split(';');
+                int targetDay = parts.value(0).toInt();
+                QTime targetTime = QTime::fromString(parts.size() > 1 ? parts.value(1) : "", "HH:mm");
+                if (targetDay >= 1 && targetDay <= 7 && targetTime.isValid()) {
+                    if (now.date().dayOfWeek() == targetDay && now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
+                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
+                            shouldNotify = true;
+                        }
+                    }
+                }
+            }
+            else if (t.repeat_type == 7) // Каждый месяц (число;HH:mm)
+            {
+                QStringList parts = t.repeat_value.split(';');
+                int targetDayOfMonth = parts.value(0).toInt();
+                QTime targetTime = QTime::fromString(parts.size() > 1 ? parts.value(1) : "", "HH:mm");
+                if (targetDayOfMonth >= 1 && targetDayOfMonth <= 31 && targetTime.isValid()) {
+                    if (now.date().day() == targetDayOfMonth && now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
+                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
+                            shouldNotify = true;
+                        }
+                    }
+                }
+            }
+
+            if (shouldNotify) {
+                QString mes = QString("🔔 Напоминание: «%1»").arg(t.title);
+                if (t.deadline.isValid()) {
+                    mes += QString(" (до %1)").arg(t.deadline.toString("dd.MM.yyyy HH:mm"));
+                }
+                SendMesToNotifiers(mes, t.project_id);
+                m_dbmanager->UpdateTaskLastNotified(t.id, now);
             }
         }
     }
@@ -965,10 +1227,10 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 
 // Полиморфный вызов: MainWindow не знает, куда именно уйдут уведомления (в трей, в консоль, в телеграм).
 // Он просто обращается к интерфейсу INotifier, а C++ сам вызывает нужный метод класса-наследника!
-void MainWindow::SendMesToNotifiers(const QString &mes)
+void MainWindow::SendMesToNotifiers(const QString &mes, int projectId)
 {
     for (INotifier *notifier : m_notifiers) {
-        notifier->ShowMessage("AirTask", mes);
+        notifier->ShowMessage("AirTask", mes, projectId);
     }
 }
 

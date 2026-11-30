@@ -52,6 +52,10 @@ void settingsmanager::CheckSettings()
         settings.setValue("General/WindowHeight", 510);
         changed = true;
     }
+    if (!settings.contains("General/IsMinimized") && !settings.contains("IsMinimized")) {
+        settings.setValue("General/IsMinimized", false);
+        changed = true;
+    }
     if (!settings.contains("Categories/HiddenCategories")) {
         settings.setValue("Categories/HiddenCategories", QStringList());
         changed = true;
@@ -276,6 +280,21 @@ void settingsmanager::SetWindowSize(int w, int h)
     if (h < 300) h = 300;
     settings.setValue("General/WindowWidth", w);
     settings.setValue("General/WindowHeight", h);
+    settings.sync();
+}
+
+bool settingsmanager::GetWindowMinimized()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return settings.value("General/IsMinimized", settings.value("IsMinimized", false)).toBool();
+}
+
+void settingsmanager::SetWindowMinimized(bool minimized)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("General/IsMinimized", minimized);
     settings.sync();
 }
 

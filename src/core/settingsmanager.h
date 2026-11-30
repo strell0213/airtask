@@ -38,6 +38,9 @@ public:
     void SetWindowHeight(int h);
     void SetWindowSize(int w, int h);
 
+    bool GetWindowMinimized();
+    void SetWindowMinimized(bool minimized);
+
     bool GetNotify();
     void SetNotify(bool enable);
 

@@ -29,7 +29,8 @@ enum class TaskCreationStep {
     WaitingForTitle,
     WaitingForTags,
     WaitingForCategory,
-    WaitingForDeadline
+    WaitingForDeadline,
+    WaitingForRepeat
 };
 
 struct TaskCreationSession {
@@ -38,6 +39,7 @@ struct TaskCreationSession {
     QString tags;
     int projectId = -1;
     QString projectName;
+    QDateTime deadline;
     QVector<projects> availableProjects;
 };
 
@@ -45,7 +47,8 @@ enum class TaskEditField {
     None,
     Title,
     Tags,
-    Deadline
+    Deadline,
+    Repeat
 };
 
 struct TaskEditSession {
@@ -66,6 +69,7 @@ public:
 
     // Реализация полиморфного интерфейса INotifier
     void ShowMessage(const QString &title, const QString &message) override;
+    void ShowMessage(const QString &title, const QString &message, int projectId) override;
     void NotifyTaskCreated(const task &newTask, const QString &categoryName);
 
     void StartBot();
@@ -110,6 +114,9 @@ private:
 
     QJsonObject getMainReplyKeyboard() const;
     QJsonObject getCancelReplyKeyboard() const;
+    QJsonObject getDeadlineSuggestionReplyKeyboard() const;
+    QJsonObject getCategoriesInlineKeyboard(int page = 1) const;
+    QVector<QPair<int, QString>> getAvailableCategories() const;
     void handleTaskCreationStep(qint64 chatId, const QString &text);
     void cancelTaskCreation(qint64 chatId, bool notifyUser = true);
 
@@ -117,6 +124,10 @@ private:
     void answerCallbackQuery(const QString &callbackQueryId, const QString &text = QString());
     void showTaskDetails(qint64 chatId, int taskId, int userIndex);
     QJsonObject getTaskInlineKeyboard(int taskId, bool isCompleted = false) const;
+    QJsonObject getSettingsInlineKeyboard() const;
+    QJsonObject getCategorySettingsInlineKeyboard(qint64 chatId) const;
+    void editMessageText(qint64 chatId, qint64 messageId, const QString &text, const QJsonObject &replyMarkup = QJsonObject());
+    void editMessageReplyMarkup(qint64 chatId, qint64 messageId, const QJsonObject &replyMarkup);
     void handleTaskEditStep(qint64 chatId, const QString &text);
 
     dbmanager *m_dbManager = nullptr;

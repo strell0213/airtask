@@ -403,9 +403,14 @@ QJsonObject TelegramBot::getMainReplyKeyboard() const
     row2.append(b3);
     row2.append(b4);
 
+    QJsonArray row3;
+    QJsonObject b5; b5["text"] = "Настройки";
+    row3.append(b5);
+
     QJsonArray keyboard;
     keyboard.append(row1);
     keyboard.append(row2);
+    keyboard.append(row3);
 
     QJsonObject markup;
     markup["keyboard"] = keyboard;
@@ -430,12 +435,127 @@ QJsonObject TelegramBot::getCancelReplyKeyboard() const
     return markup;
 }
 
+QJsonObject TelegramBot::getDeadlineSuggestionReplyKeyboard() const
+{
+    QString suggestedDate = QDateTime::currentDateTime().addDays(1).toString("dd.MM.yyyy HH:mm");
+    QJsonArray row1;
+    QJsonObject b1;
+    b1["text"] = suggestedDate;
+    row1.append(b1);
+
+    QJsonArray row2;
+    QJsonObject b2;
+    b2["text"] = "❌ Отмена";
+    row2.append(b2);
+
+    QJsonArray keyboard;
+    keyboard.append(row1);
+    keyboard.append(row2);
+
+    QJsonObject markup;
+    markup["keyboard"] = keyboard;
+    markup["resize_keyboard"] = true;
+    markup["one_time_keyboard"] = true;
+    return markup;
+}
+
+QVector<QPair<int, QString>> TelegramBot::getAvailableCategories() const
+{
+    QVector<QPair<int, QString>> result;
+    if (!m_dbManager) return result;
+
+    QVector<projects> projs;
+    m_dbManager->UpdateProjects(projs);
+    for (const auto &p : projs) {
+        if (!p.name.trimmed().isEmpty()) {
+            result.append(qMakePair(p.id, p.name.trimmed()));
+        }
+    }
+
+    // Проверяем, есть ли невыполненные задачи без категории
+    QVector<task> allTasks;
+    m_dbManager->UpdateTasks(allTasks);
+    bool hasNoCat = false;
+    for (const auto &t : allTasks) {
+        if (!t.is_completed && t.project_id <= 0) {
+            hasNoCat = true;
+            break;
+        }
+    }
+    if (hasNoCat) {
+        result.append(qMakePair(-1, QString("Без категории")));
+    }
+
+    return result;
+}
+
+QJsonObject TelegramBot::getCategoriesInlineKeyboard(int page) const
+{
+    auto categories = getAvailableCategories();
+    const int pageSize = 3;
+    int totalPages = (categories.size() + pageSize - 1) / pageSize;
+    if (totalPages < 1) totalPages = 1;
+
+    if (page < 1) page = 1;
+    if (page > totalPages) page = totalPages;
+
+    int startIndex = (page - 1) * pageSize;
+    int endIndex = qMin(startIndex + pageSize, categories.size());
+
+    QJsonArray keyboard;
+
+    // 1-3 строки: по одной кнопке категории в строке
+    for (int i = startIndex; i < endIndex; ++i) {
+        QJsonArray catRow;
+        QJsonObject btn;
+        btn["text"] = categories[i].second;
+        btn["callback_data"] = QString("cat_show:%1:%2").arg(categories[i].first).arg(page);
+        catRow.append(btn);
+        keyboard.append(catRow);
+    }
+
+    // 4 строка: 3 кнопки [<-] [X/Y] [->]
+    QJsonArray navRow;
+
+    // 1. Кнопка "Назад" (на первой странице не активна)
+    QJsonObject prevBtn;
+    prevBtn["text"] = "<-";
+    if (page > 1) {
+        prevBtn["callback_data"] = QString("cat_page:%1").arg(page - 1);
+    } else {
+        prevBtn["callback_data"] = "noop";
+    }
+    navRow.append(prevBtn);
+
+    // 2. Номер страницы (не должна прожиматься)
+    QJsonObject pageBtn;
+    pageBtn["text"] = QString("%1/%2").arg(page).arg(totalPages);
+    pageBtn["callback_data"] = "noop";
+    navRow.append(pageBtn);
+
+    // 3. Кнопка "Вперед" (на последней странице не активна)
+    QJsonObject nextBtn;
+    nextBtn["text"] = "->";
+    if (page < totalPages) {
+        nextBtn["callback_data"] = QString("cat_page:%1").arg(page + 1);
+    } else {
+        nextBtn["callback_data"] = "noop";
+    }
+    navRow.append(nextBtn);
+
+    keyboard.append(navRow);
+
+    QJsonObject markup;
+    markup["inline_keyboard"] = keyboard;
+    return markup;
+}
+
 void TelegramBot::cancelTaskCreation(qint64 chatId, bool notifyUser)
 {
     m_taskCreationSessions.remove(chatId);
     if (notifyUser) {
         log(QString("Создание задачи отменено (chat_id: %1)").arg(chatId));
-        sendMessage(chatId, "❌ Создание задачи отменено.");
+        sendMessage(chatId, "❌ Создание задачи отменено.", getMainReplyKeyboard());
     }
 }
 
@@ -519,8 +639,10 @@ void TelegramBot::handleTaskCreationStep(qint64 chatId, const QString &text)
         session.step = TaskCreationStep::WaitingForDeadline;
         sendMessage(chatId,
                     "⏰ <b>Шаг 4 из 4: Дедлайн</b>\n\n"
-                    "Введите дедлайн в формате <b>ДД.ММ.ГГГГ ЧЧ:ММ</b> (например: <code>05.11.2026 18:00</code>)\n"
-                    "или отправьте <code>-</code>, если задача без дедлайна:");
+                    "Введите дедлайн в формате <b>ДД.ММ.ГГГГ ЧЧ:ММ</b> (например: <code>05.11.2026 18:00</code>),\n"
+                    "выберите предложенную дату на клавиатуре ниже,\n"
+                    "или отправьте <code>-</code>, если задача без дедлайна:",
+                    getDeadlineSuggestionReplyKeyboard());
         break;
     }
 
@@ -550,16 +672,49 @@ void TelegramBot::handleTaskCreationStep(qint64 chatId, const QString &text)
                 sendMessage(chatId,
                             "⚠️ <b>Неверный формат даты!</b>\n\n"
                             "Пожалуйста, введите дату в формате <b>ДД.ММ.ГГГГ ЧЧ:ММ</b> (например: <code>05.11.2026 18:00</code>)\n"
-                            "или отправьте <code>-</code>, если без дедлайна (или «Отмена» для отмены):");
+                            "или выберите дату на клавиатуре ниже,\n"
+                            "или отправьте <code>-</code>, если без дедлайна (или «Отмена» для отмены):",
+                            getDeadlineSuggestionReplyKeyboard());
                 return;
             }
         }
 
+        session.deadline = deadline;
+        session.step = TaskCreationStep::WaitingForRepeat;
+        sendMessage(chatId,
+                    "🔁 <b>Повтор уведомлений</b>\nВыберите тип: 0 — по стандарту, 1 — каждые 10 минут, 2 — каждые 30 минут, 3 — каждый час, 4 — каждые 3 часа, 5 — ежедневно, 6 — еженедельно, 7 — ежемесячно.\nДля типов 5–7 укажите время HH:mm, для 6–7 также день (неделя: 1–7; месяц: 1–31), например <code>6 1;09:00</code>. Для стандартного режима отправьте <code>0</code>.");
+        break;
+    }
+
+    case TaskCreationStep::WaitingForRepeat: {
+        QString input = text.trimmed();
+        const QStringList parts = input.split(' ', Qt::SkipEmptyParts);
+        bool ok = false;
+        int type = parts.value(0).toInt(&ok);
+        if (!ok || type < 0 || type > 7 || ((type >= 5) && parts.size() < 2)) {
+            sendMessage(chatId, "Введите номер повтора от 0 до 7; для 5–7 добавьте время, например <code>5 09:00</code>, <code>6 1;09:00</code> или <code>7 15;09:00</code>.");
+            return;
+        }
+        QString value;
+        if (type == 5) value = parts.value(1);
+        else if (type == 6 || type == 7) value = parts.value(1);
+        if (type == 5 && !QTime::fromString(value, "HH:mm").isValid()) {
+            sendMessage(chatId, "Время нужно указать в формате HH:mm, например <code>09:00</code>."); return;
+        }
+        if (type == 6 || type == 7) {
+            QStringList pair = value.split(';');
+            bool dayOk = false; int day = pair.value(0).toInt(&dayOk);
+            if (pair.size() != 2 || !dayOk || day < 1 || day > (type == 6 ? 7 : 31) || !QTime::fromString(pair.value(1), "HH:mm").isValid()) {
+                sendMessage(chatId, "Формат: день;HH:mm. Для недели день 1–7, для месяца 1–31, например <code>1;09:00</code>."); return;
+            }
+        }
         task newTask;
         newTask.title = session.title;
         newTask.tags = session.tags;
         newTask.project_id = session.projectId;
-        newTask.deadline = deadline;
+        newTask.deadline = session.deadline;
+        newTask.repeat_type = type;
+        newTask.repeat_value = value;
         newTask.is_completed = false;
 
         QString title = session.title;
@@ -573,7 +728,7 @@ void TelegramBot::handleTaskCreationStep(qint64 chatId, const QString &text)
         log(QString("Создана задача «%1» (категория: «%2») через Telegram от chat_id %3").arg(title, projectName).arg(chatId));
 
         m_taskCreationSessions.remove(chatId);
-        sendMessage(chatId, confirmMsg);
+        sendMessage(chatId, confirmMsg, getMainReplyKeyboard());
         NotifyTaskCreated(newTask, projectName);
         emit taskAdded();
         break;
@@ -632,7 +787,8 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
                              trimmedText == "📋 Задачи" || lowerText == "задачи" ||
                              trimmedText == "➕ Добавить задачу" || lowerText == "добавить задачу" ||
                              trimmedText == "ℹ️ Статус" || lowerText == "статус" ||
-                             trimmedText == "🛑 Стоп" || lowerText == "стоп");
+                             trimmedText == "🛑 Стоп" || lowerText == "стоп" ||
+                             trimmedText == "Настройки" || trimmedText == "⚙️ Настройки" || lowerText == "настройки");
         if (isTopCommand) {
             cancelTaskCreation(chatId, false);
         } else {
@@ -647,7 +803,8 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
                              trimmedText == "📋 Задачи" || lowerText == "задачи" ||
                              trimmedText == "➕ Добавить задачу" || lowerText == "добавить задачу" ||
                              trimmedText == "ℹ️ Статус" || lowerText == "статус" ||
-                             trimmedText == "🛑 Стоп" || lowerText == "стоп");
+                             trimmedText == "🛑 Стоп" || lowerText == "стоп" ||
+                             trimmedText == "Настройки" || trimmedText == "⚙️ Настройки" || lowerText == "настройки");
         if (isTopCommand) {
             m_taskEditSessions.remove(chatId);
         } else {
@@ -726,6 +883,9 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
             QVector<int> displayedIds;
             for (const task &t : tasks) {
                 if (!t.is_completed) {
+                    if (t.project_id > 0 && !m_dbManager->IsCategoryActiveForTelegramUser(chatId, t.project_id)) {
+                        continue;
+                    }
                     count++;
                     displayedIds.append(t.id);
                     QString dlStr = t.deadline.isValid()
@@ -738,13 +898,14 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
                 }
             }
 
+            QJsonObject catMarkup = getCategoriesInlineKeyboard(1);
             if (count == 0) {
                 m_userLastTaskList.remove(chatId);
-                sendMessage(chatId, "👍 У вас нет невыполненных задач!");
+                sendMessage(chatId, "👍 У вас нет невыполненных задач!", catMarkup);
             } else {
                 m_userLastTaskList[chatId] = displayedIds;
                 sendMessage(chatId, QString("📋 <b>Ваши невыполненные задачи (%1):</b>%2\n\n💡 <i>Напишите цифру задачи для просмотра более подробной информации о задаче.</i>")
-                                        .arg(count).arg(taskList));
+                                        .arg(count).arg(taskList), catMarkup);
             }
         }
         return;
@@ -790,6 +951,17 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
         return;
     }
 
+    if (lowerText == "/settings" || trimmedText == "Настройки" || trimmedText == "⚙️ Настройки" || lowerText == "настройки") {
+        if (!isAuthorized) {
+            sendMessage(chatId, "⚠️ Сначала авторизуйтесь с помощью кода из приложения AirTask.");
+            return;
+        }
+
+        log(QString("Пользователь %1 (chat_id: %2) открыл настройки").arg(userDisplay).arg(chatId));
+        sendMessage(chatId, "Настройки AirTask", getSettingsInlineKeyboard());
+        return;
+    }
+
     // Проверка выбора номера задачи из списка
     QString numStr = trimmedText;
     if (numStr.startsWith("#") || numStr.startsWith("№")) {
@@ -824,7 +996,7 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
                     "❌ <b>Неверный или устаревший код авторизации.</b>\n\n"
                     "Пожалуйста, посмотрите актуальный 10-значный код в приложении AirTask (он обновляется каждые 5 минут).");
     } else {
-        sendMessage(chatId, "Неизвестная команда. Доступны: 📋 Задачи, ➕ Добавить задачу, ℹ️ Статус, 🛑 Стоп, /update");
+        sendMessage(chatId, "Неизвестная команда. Доступны: 📋 Задачи, ➕ Добавить задачу, ℹ️ Статус, 🛑 Стоп, Настройки, /update");
     }
 }
 
@@ -855,9 +1027,14 @@ void TelegramBot::sendMessage(qint64 chatId, const QString &text, const QJsonObj
 
 void TelegramBot::ShowMessage(const QString &title, const QString &message)
 {
+    ShowMessage(title, message, -1);
+}
+
+void TelegramBot::ShowMessage(const QString &title, const QString &message, int projectId)
+{
     if (!m_isRunning || m_token.isEmpty() || !m_dbManager) return;
 
-    QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribers();
+    QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribersForCategory(projectId);
     if (subscribers.isEmpty()) return;
 
     log(QString("Отправка напоминания о дедлайне: «%1» для %2 подписчик(ов)").arg(title).arg(subscribers.size()));
@@ -873,7 +1050,7 @@ void TelegramBot::NotifyTaskCreated(const task &newTask, const QString &category
 {
     if (!m_isRunning || m_token.isEmpty() || !m_dbManager) return;
 
-    QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribers();
+    QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribersForCategory(newTask.project_id);
     if (subscribers.isEmpty()) return;
 
     log(QString("Отправка уведомления о новой задаче: «%1» для %2 подписчик(ов)").arg(newTask.title).arg(subscribers.size()));
@@ -936,6 +1113,10 @@ QJsonObject TelegramBot::getTaskInlineKeyboard(int taskId, bool isCompleted) con
     row3.append(makeBtn("⏰ Редактировать дедлайн", QString("edit_deadline:%1").arg(taskId)));
     inlineKeyboard.append(row3);
 
+    QJsonArray repeatRow;
+    repeatRow.append(makeBtn("🔁 Редактировать повтор", QString("edit_repeat:%1").arg(taskId)));
+    inlineKeyboard.append(repeatRow);
+
     QJsonArray row4;
     if (isCompleted) {
         row4.append(makeBtn("↩️ Вернуть в работу", QString("uncomplete_task:%1").arg(taskId)));
@@ -976,6 +1157,87 @@ void TelegramBot::showTaskDetails(qint64 chatId, int taskId, int userIndex)
     sendMessage(chatId, card, getTaskInlineKeyboard(taskId, t.is_completed));
 }
 
+QJsonObject TelegramBot::getSettingsInlineKeyboard() const
+{
+    QJsonArray inlineKeyboard;
+    QJsonArray row1;
+    QJsonObject btn;
+    btn["text"] = "Настройка категорий";
+    btn["callback_data"] = "&settings_notify_category";
+    row1.append(btn);
+    inlineKeyboard.append(row1);
+
+    QJsonObject markup;
+    markup["inline_keyboard"] = inlineKeyboard;
+    return markup;
+}
+
+QJsonObject TelegramBot::getCategorySettingsInlineKeyboard(qint64 chatId) const
+{
+    QJsonArray inlineKeyboard;
+    if (!m_dbManager) {
+        QJsonObject markup;
+        markup["inline_keyboard"] = inlineKeyboard;
+        return markup;
+    }
+
+    QVector<projects> categories;
+    m_dbManager->UpdateProjects(categories);
+
+    for (const projects &p : categories) {
+        bool active = m_dbManager->IsCategoryActiveForTelegramUser(chatId, p.id);
+        QJsonArray row;
+        QJsonObject btn;
+        btn["text"] = QString("%1 %2").arg(p.name, active ? "✅" : "❌");
+        btn["callback_data"] = QString("&category_user_%1").arg(p.id);
+        row.append(btn);
+        inlineKeyboard.append(row);
+    }
+
+    QJsonObject markup;
+    markup["inline_keyboard"] = inlineKeyboard;
+    return markup;
+}
+
+void TelegramBot::editMessageText(qint64 chatId, qint64 messageId, const QString &text, const QJsonObject &replyMarkup)
+{
+    if (m_token.isEmpty() || chatId == 0 || messageId == 0) return;
+
+    QUrl url(QString("https://api.telegram.org/bot%1/editMessageText").arg(m_token));
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+
+    QJsonObject payload;
+    payload.insert("chat_id", chatId);
+    payload.insert("message_id", messageId);
+    payload.insert("text", text);
+    payload.insert("parse_mode", "HTML");
+
+    if (!replyMarkup.isEmpty()) {
+        payload.insert("reply_markup", replyMarkup);
+    }
+
+    QNetworkReply *reply = m_networkManager->post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, reply, &QNetworkReply::deleteLater);
+}
+
+void TelegramBot::editMessageReplyMarkup(qint64 chatId, qint64 messageId, const QJsonObject &replyMarkup)
+{
+    if (m_token.isEmpty() || chatId == 0 || messageId == 0) return;
+
+    QUrl url(QString("https://api.telegram.org/bot%1/editMessageReplyMarkup").arg(m_token));
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+
+    QJsonObject payload;
+    payload.insert("chat_id", chatId);
+    payload.insert("message_id", messageId);
+    payload.insert("reply_markup", replyMarkup);
+
+    QNetworkReply *reply = m_networkManager->post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, reply, &QNetworkReply::deleteLater);
+}
+
 void TelegramBot::processCallbackQuery(const QJsonObject &cbObj)
 {
     QString queryId = cbObj.value("id").toString();
@@ -989,6 +1251,103 @@ void TelegramBot::processCallbackQuery(const QJsonObject &cbObj)
     bool isAuthorized = m_dbManager ? m_dbManager->IsTelegramUserAuthorized(chatId) : false;
     if (!isAuthorized) {
         answerCallbackQuery(queryId, "⚠️ Вы не авторизованы.");
+        return;
+    }
+
+    qint64 messageId = 0;
+    if (cbObj.contains("message")) {
+        messageId = cbObj.value("message").toObject().value("message_id").toInteger();
+    }
+
+    if (data == "&settings_notify_category") {
+        answerCallbackQuery(queryId);
+        QJsonObject catMarkup = getCategorySettingsInlineKeyboard(chatId);
+        QString msgText = "🔔 <b>Настройка категорий</b>\n\n"
+                          "Нажмите на категорию, чтобы включить (✅) или отключить (❌):";
+        if (messageId > 0) {
+            editMessageText(chatId, messageId, msgText, catMarkup);
+        } else {
+            sendMessage(chatId, msgText, catMarkup);
+        }
+        return;
+    }
+
+    if (data.startsWith("&category_user_")) {
+        answerCallbackQuery(queryId);
+        int categoryId = data.mid(QString("&category_user_").length()).toInt();
+        if (m_dbManager && categoryId > 0) {
+            m_dbManager->ToggleCategoryActiveForTelegramUser(chatId, categoryId);
+            QJsonObject catMarkup = getCategorySettingsInlineKeyboard(chatId);
+            if (messageId > 0) {
+                editMessageReplyMarkup(chatId, messageId, catMarkup);
+            }
+        }
+        return;
+    }
+
+    if (data == "noop") {
+        answerCallbackQuery(queryId);
+        return;
+    }
+
+    if (data.startsWith("cat_page:")) {
+        answerCallbackQuery(queryId);
+        int targetPage = data.mid(QString("cat_page:").length()).toInt();
+        QJsonObject catMarkup = getCategoriesInlineKeyboard(targetPage);
+        if (messageId > 0) {
+            editMessageReplyMarkup(chatId, messageId, catMarkup);
+        }
+        return;
+    }
+
+    if (data.startsWith("cat_show:")) {
+        answerCallbackQuery(queryId);
+        QStringList catParts = data.split(':');
+        int categoryId = catParts.value(1).toInt();
+        int currentPage = catParts.size() > 2 ? catParts.value(2).toInt() : 1;
+
+        if (m_dbManager) {
+            QVector<task> tasks;
+            m_dbManager->UpdateTasks(tasks);
+            QString taskList;
+            int count = 0;
+            QVector<int> displayedIds;
+            QString catName = (categoryId == -1) ? "Без категории" : m_dbManager->GetProjectNameById(categoryId);
+
+            for (const task &t : tasks) {
+                if (!t.is_completed) {
+                    bool match = (categoryId == -1) ? (t.project_id <= 0) : (t.project_id == categoryId);
+                    if (!match) continue;
+
+                    count++;
+                    displayedIds.append(t.id);
+                    QString dlStr = t.deadline.isValid()
+                        ? QString(" <i>(дедлайн: %1)</i>").arg(t.deadline.toString("dd.MM.yyyy HH:mm"))
+                        : "";
+                    QString tagStr = !t.tags.trimmed().isEmpty()
+                        ? QString(" [<code>%1</code>]").arg(t.tags.trimmed().toHtmlEscaped())
+                        : "";
+                    taskList += QString("\n%1. %2%3%4").arg(count).arg(t.title.toHtmlEscaped(), tagStr, dlStr);
+                }
+            }
+
+            QJsonObject catMarkup = getCategoriesInlineKeyboard(currentPage);
+            QString msgText;
+            if (count == 0) {
+                m_userLastTaskList.remove(chatId);
+                msgText = QString("📁 <b>Категория: «%1»</b>\n\n👍 В этой категории нет невыполненных задач!").arg(catName.toHtmlEscaped());
+            } else {
+                m_userLastTaskList[chatId] = displayedIds;
+                msgText = QString("📁 <b>Категория: «%1» (%2):</b>%3\n\n💡 <i>Напишите цифру задачи для просмотра более подробной информации о задаче.</i>")
+                                  .arg(catName.toHtmlEscaped()).arg(count).arg(taskList);
+            }
+
+            if (messageId > 0) {
+                editMessageText(chatId, messageId, msgText, catMarkup);
+            } else {
+                sendMessage(chatId, msgText, catMarkup);
+            }
+        }
         return;
     }
 
@@ -1114,6 +1473,15 @@ void TelegramBot::processCallbackQuery(const QJsonObject &cbObj)
                     getCancelReplyKeyboard());
         return;
     }
+
+    if (action == "edit_repeat") {
+        TaskEditSession session;
+        session.taskId = taskId;
+        session.field = TaskEditField::Repeat;
+        m_taskEditSessions[chatId] = session;
+        sendMessage(chatId, "🔁 Введите тип повтора: 0 — отключить, 1–4 — интервалы; 5 HH:mm — ежедневно; 6 день;HH:mm — еженедельно (день 1–7); 7 день;HH:mm — ежемесячно (день 1–31). Например: <code>6 1;09:00</code>.", getCancelReplyKeyboard());
+        return;
+    }
 }
 
 void TelegramBot::handleTaskEditStep(qint64 chatId, const QString &text)
@@ -1203,6 +1571,25 @@ void TelegramBot::handleTaskEditStep(qint64 chatId, const QString &text)
         log(QString("Пользователь chat_id %1 изменил дедлайн задачи #%2").arg(chatId).arg(t.id));
         QString dlInfo = deadline.isValid() ? deadline.toString("dd.MM.yyyy HH:mm") : "<i>(дедлайн снят)</i>";
         sendMessage(chatId, QString("✅ Дедлайн задачи успешно обновлен: <b>%1</b>").arg(dlInfo), getMainReplyKeyboard());
+        break;
+    }
+
+    case TaskEditField::Repeat: {
+        const QStringList parts = trimmedText.split(' ', Qt::SkipEmptyParts);
+        bool ok = false;
+        const int type = parts.value(0).toInt(&ok);
+        if (!ok || type < 0 || type > 7 || (type >= 5 && parts.size() < 2)) {
+            sendMessage(chatId, "Введите тип от 0 до 7; для 5–7 укажите время/день, например <code>5 09:00</code> или <code>6 1;09:00</code>."); return;
+        }
+        const QString value = type >= 5 ? parts.value(1) : QString();
+        if (type == 5 && !QTime::fromString(value, "HH:mm").isValid()) { sendMessage(chatId, "Неверное время. Формат HH:mm."); return; }
+        if (type == 6 || type == 7) {
+            const QStringList pair = value.split(';'); bool dayOk = false; const int day = pair.value(0).toInt(&dayOk);
+            if (pair.size() != 2 || !dayOk || day < 1 || day > (type == 6 ? 7 : 31) || !QTime::fromString(pair.value(1), "HH:mm").isValid()) { sendMessage(chatId, "Формат: день;HH:mm, например <code>1;09:00</code>."); return; }
+        }
+        t.repeat_type = type; t.repeat_value = value; t.last_notified = QDateTime();
+        m_dbManager->UpdateTaskChanged(t); m_taskEditSessions.remove(chatId); emit taskAdded();
+        sendMessage(chatId, "✅ Повтор уведомлений обновлен.", getMainReplyKeyboard());
         break;
     }
 

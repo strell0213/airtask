@@ -73,8 +73,17 @@ taskItem::taskItem(task t, dbmanager *dbm, QWidget *parent) : QWidget(parent)
         m_deadlineLabel->setVisible(false);
     }
 
+    QLabel *repeatLabel = new QLabel(this);
+    repeatLabel->setObjectName("repeatBadgeLabel");
+    repeatLabel->setText("🔁 " + m_Task.getRepeatText());
+    repeatLabel->setStyleSheet("color: #a29bfe; background-color: rgba(162, 155, 254, 0.12); border: 1px solid rgba(162, 155, 254, 0.4); border-radius: 4px; padding: 2px 6px; font-size: 11px;");
+    if (m_Task.repeat_type == 0) {
+        repeatLabel->setVisible(false);
+    }
+
     textHLayout->addWidget(tagLabel);
     textHLayout->addWidget(m_deadlineLabel);
+    textHLayout->addWidget(repeatLabel);
     textHLayout->addStretch();
 
     textLayout->addWidget(m_titleLabel);

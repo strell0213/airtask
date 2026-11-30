@@ -35,6 +35,7 @@ public:
     void AddTaskToDB(task newTask);
     void CompleteTask(bool complete, task &cTask);
     void UpdateTaskChanged(task t);
+    void UpdateTaskLastNotified(int taskId, const QDateTime &dt);
     void DeleteTaskFromDB(task t);
 
     void AddTaskOrder(int taskId, int projectId, int numpp);
@@ -70,6 +71,13 @@ public:
     bool AddTelegramUser(qint64 chatId, const QString &username, const QString &firstName);
     bool RemoveTelegramUser(qint64 chatId);
     bool IsTelegramUserAuthorized(qint64 chatId);
+
+    // Telegram Category Notification Settings
+    int GetTelegramUserIdByChatId(qint64 chatId);
+    bool IsCategoryActiveForTelegramUser(qint64 chatId, int categoryId);
+    bool SetCategoryActiveForTelegramUser(qint64 chatId, int categoryId, bool active);
+    bool ToggleCategoryActiveForTelegramUser(qint64 chatId, int categoryId);
+    QVector<qint64> GetTelegramSubscribersForCategory(int categoryId);
 };
 
 #endif // DBMANAGER_H
