@@ -44,6 +44,9 @@ public:
     bool GetNotify();
     void SetNotify(bool enable);
 
+    int GetEndNotifyTaskValue();
+    void SetEndNotifyTaskValue(int minutes);
+
     bool GetStartUp();
     void SetStartUp(bool enable);
 

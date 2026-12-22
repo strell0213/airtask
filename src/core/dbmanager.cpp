@@ -39,42 +39,6 @@ void dbmanager::connectDatabase()
         return;
     }
 
-    QSqlQuery initQuery(m_db);
-    initQuery.exec(
-        "CREATE TABLE IF NOT EXISTS telegram_users ("
-        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        "  chat_id INTEGER UNIQUE NOT NULL,"
-        "  username TEXT,"
-        "  first_name TEXT,"
-        "  auth_date DATETIME DEFAULT CURRENT_TIMESTAMP"
-        ");"
-    );
-    initQuery.exec(
-        "CREATE TABLE IF NOT EXISTS telegram_users_categories ("
-        "  IDTUC INTEGER PRIMARY KEY AUTOINCREMENT,"
-        "  IDTgUsers INTEGER NOT NULL,"
-        "  IDCategory INTEGER NOT NULL,"
-        "  Active BOOLEAN DEFAULT 1"
-        ");"
-    );
-
-    // Миграция таблицы tasks: добавление полей для повторения уведомлений
-    QSqlQuery checkColQuery(m_db);
-    checkColQuery.exec("PRAGMA table_info(tasks)");
-    QSet<QString> taskCols;
-    while (checkColQuery.next()) {
-        taskCols.insert(checkColQuery.value("name").toString().toLower());
-    }
-    if (!taskCols.contains("repeat_type")) {
-        initQuery.exec("ALTER TABLE tasks ADD COLUMN repeat_type INTEGER DEFAULT 0");
-    }
-    if (!taskCols.contains("repeat_value")) {
-        initQuery.exec("ALTER TABLE tasks ADD COLUMN repeat_value TEXT DEFAULT ''");
-    }
-    if (!taskCols.contains("last_notified")) {
-        initQuery.exec("ALTER TABLE tasks ADD COLUMN last_notified DATETIME DEFAULT NULL");
-    }
-
     qDebug() << "Путь к БД:" << QFileInfo(m_db.databaseName()).absoluteFilePath();
     qDebug() << "База данных успешно подключена!";
 }
@@ -142,7 +106,7 @@ bool dbmanager::ChangeDatabasePath(const QString &newDir)
 void dbmanager::UpdateTasks(QVector<task> &tasks, int orderProjectId)
 {
     tasks.clear();
-    QSqlQuery query;
+    QSqlQuery query(m_db);
     query.prepare(
         "SELECT "
         "  t.id, "
@@ -151,7 +115,6 @@ void dbmanager::UpdateTasks(QVector<task> &tasks, int orderProjectId)
         "  COALESCE(o.numpp, -1) AS numpp, "
         "  t.is_completed, "
         "  t.deadline, "
-        "  t.tags "
         "  t.tags, "
         "  t.repeat_type, "
         "  t.repeat_value, "
@@ -191,7 +154,6 @@ void dbmanager::UpdateTasks(QVector<task> &tasks, int orderProjectId)
 bool dbmanager::GetTaskById(int id, task &outTask)
 {
     QSqlQuery query(m_db);
-    query.prepare("SELECT id, project_id, title, is_completed, deadline, tags FROM tasks WHERE id = :id LIMIT 1");
     query.prepare("SELECT id, project_id, title, is_completed, deadline, tags, repeat_type, repeat_value, last_notified FROM tasks WHERE id = :id LIMIT 1");
     query.bindValue(":id", id);
     if (query.exec() && query.next()) {
@@ -243,20 +205,16 @@ QVector<QString> dbmanager::GetListNameProjects()
     return names;
 }
 
-void dbmanager::AddTaskToDB(task newTask)
+bool dbmanager::AddTaskToDB(task newTask)
 {
-    QSqlQuery query;
     QSqlQuery query(m_db);
 
-    query.prepare("INSERT INTO tasks (title, project_id, tags, deadline) "
-                  "VALUES (:title, :project_id, :tags, :deadline)");
     query.prepare("INSERT INTO tasks (title, project_id, tags, deadline, repeat_type, repeat_value, last_notified) "
                   "VALUES (:title, :project_id, :tags, :deadline, :repeat_type, :repeat_value, :last_notified)");
 
     query.bindValue(":title", newTask.title);
     query.bindValue(":project_id", newTask.project_id);
     query.bindValue(":tags", newTask.tags);
-    query.bindValue(":deadline", newTask.deadline);
     query.bindValue(":deadline", newTask.deadline.isValid() ? newTask.deadline : QVariant(QMetaType(QMetaType::QDateTime)));
     query.bindValue(":repeat_type", newTask.repeat_type);
     query.bindValue(":repeat_value", newTask.repeat_value);
@@ -264,6 +222,7 @@ void dbmanager::AddTaskToDB(task newTask)
 
     if (!query.exec()) {
         qDebug() << "INSERT Error:" << query.lastError().text();
+        return false;
     } else {
         qDebug() << "Task added successfully!";
 
@@ -273,39 +232,44 @@ void dbmanager::AddTaskToDB(task newTask)
         if (newTask.project_id != OrderProjectAll) {
             AddTaskOrder(taskId, OrderProjectAll, GetNextNumpp(OrderProjectAll));
         }
+        return true;
     }
+
+    return false;
 }
 
-void dbmanager::UpdateTaskChanged(task t)
+bool dbmanager::UpdateTaskChanged(task t)
 {
-    QSqlQuery query;
     QSqlQuery query(m_db);
 
     query.prepare("UPDATE tasks SET "
                   "title = :title,"
                   "tags = :tags,"
-                  "deadline = :deadline"
                   "deadline = :deadline,"
                   "repeat_type = :repeat_type,"
-                  "repeat_value = :repeat_value"
+                  "repeat_value = :repeat_value,"
+                  "last_notified = :last_notified"
                   " WHERE id = :id");
 
     query.bindValue(":title", t.title);
     query.bindValue(":tags", t.tags);
-    query.bindValue(":deadline", t.deadline);
     query.bindValue(":deadline", t.deadline.isValid() ? t.deadline : QVariant(QMetaType(QMetaType::QDateTime)));
     query.bindValue(":repeat_type", t.repeat_type);
     query.bindValue(":repeat_value", t.repeat_value);
+    query.bindValue(":last_notified", t.last_notified.isValid()
+                                      ? t.last_notified
+                                      : QVariant(QMetaType(QMetaType::QDateTime)));
     query.bindValue(":id", t.id);
 
     if(!query.exec())
     {
         qDebug() << "UPDATE Error:" << query.lastError().text();
+        return false;
     }
-    else return;
+    return true;
 }
 
-void dbmanager::UpdateTaskLastNotified(int taskId, const QDateTime &dt)
+bool dbmanager::UpdateTaskLastNotified(int taskId, const QDateTime &dt)
 {
     QSqlQuery query(m_db);
     query.prepare("UPDATE tasks SET last_notified = :last_notified WHERE id = :id");
@@ -313,7 +277,9 @@ void dbmanager::UpdateTaskLastNotified(int taskId, const QDateTime &dt)
     query.bindValue(":id", taskId);
     if (!query.exec()) {
         qDebug() << "UpdateTaskLastNotified Error:" << query.lastError().text();
+        return false;
     }
+    return true;
 }
 
 void dbmanager::DeleteTaskFromDB(task t)

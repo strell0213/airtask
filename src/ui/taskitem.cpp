@@ -295,6 +295,7 @@ void taskItem::ShowDatePickerForEditDeadline()
 
         m_Task.deadline.setDate(selected.date());
         m_Task.deadline.setTime(selected.time());
+        m_Task.last_notified = QDateTime();
         m_db->UpdateTaskChanged(m_Task);
 
         popup->close();

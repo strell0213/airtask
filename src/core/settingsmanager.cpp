@@ -36,6 +36,10 @@ void settingsmanager::CheckSettings()
         settings.setValue("General/Notify", true);
         changed = true;
     }
+    if (!settings.contains("General/EndNotifyTaskValue") && !settings.contains("EndNotifyTaskValue")) {
+        settings.setValue("General/EndNotifyTaskValue", 30);
+        changed = true;
+    }
     if (!settings.contains("General/StartUp") && !settings.contains("StartUp")) {
         settings.setValue("General/StartUp", false);
         changed = true;
@@ -219,6 +223,22 @@ void settingsmanager::SetNotify(bool enable)
     EnsureSettingsFileExists();
     QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
     settings.setValue("General/Notify", enable);
+    settings.sync();
+}
+
+int settingsmanager::GetEndNotifyTaskValue()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return qBound(1, settings.value("General/EndNotifyTaskValue",
+                                     settings.value("EndNotifyTaskValue", 30)).toInt(), 1440);
+}
+
+void settingsmanager::SetEndNotifyTaskValue(int minutes)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("General/EndNotifyTaskValue", qBound(1, minutes, 1440));
     settings.sync();
 }
 

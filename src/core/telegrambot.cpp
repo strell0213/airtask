@@ -6,6 +6,101 @@
 #include <QDebug>
 #include <QProcess>
 #include <QCoreApplication>
+#include <QSharedPointer>
+
+namespace {
+
+struct ParsedRepeatInput {
+    bool valid = false;
+    int type = 0;
+    TaskRepeatMode mode = TaskRepeatMode::AfterDeadline;
+    QString value;
+    QString error;
+};
+
+ParsedRepeatInput parseRepeatInput(const QString &input)
+{
+    ParsedRepeatInput result;
+    const QStringList parts = input.trimmed().split(' ', Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+        result.error = "Введите 0 или режим, частоту и параметры повтора.";
+        return result;
+    }
+
+    bool firstOk = false;
+    const int first = parts.value(0).toInt(&firstOk);
+    if (!firstOk) {
+        result.error = "Первое число должно быть режимом (1, 2 или 3) либо 0.";
+        return result;
+    }
+
+    int valueIndex = 1;
+    if (first == 0) {
+        if (parts.size() != 1) {
+            result.error = "Для стандартных напоминаний отправьте только <code>0</code>.";
+            return result;
+        }
+        result.valid = true;
+        result.type = 0;
+        return result;
+    }
+
+    // New format: mode frequency [value].  The old format (frequency [value])
+    // remains accepted and is interpreted as "after the deadline".
+    bool secondOk = false;
+    const int second = parts.value(1).toInt(&secondOk);
+    const bool newFormat = first >= 1 && first <= 3 && secondOk && second >= 1 && second <= 7;
+    if (newFormat) {
+        result.mode = static_cast<TaskRepeatMode>(first - 1);
+        result.type = second;
+        valueIndex = 2;
+    } else {
+        result.mode = TaskRepeatMode::AfterDeadline;
+        result.type = first;
+    }
+
+    if (result.type < 1 || result.type > 7) {
+        result.error = "Частота должна быть от 1 до 7.";
+        return result;
+    }
+
+    if (result.type <= 4) {
+        if (parts.size() != valueIndex) {
+            result.error = "Для интервального повтора дополнительные параметры не нужны.";
+            return result;
+        }
+    } else {
+        if (parts.size() != valueIndex + 1) {
+            result.error = "Для этого повтора нужно указать время или день и время.";
+            return result;
+        }
+        result.value = parts.value(valueIndex);
+
+        if (result.type == 5 && !QTime::fromString(result.value, "HH:mm").isValid()) {
+            result.error = "Время указывается в формате <code>HH:mm</code>, например <code>09:00</code>.";
+            return result;
+        }
+
+        if (result.type == 6 || result.type == 7) {
+            const QStringList pair = result.value.split(';');
+            bool dayOk = false;
+            const int day = pair.value(0).toInt(&dayOk);
+            const int maxDay = result.type == 6 ? 7 : 31;
+            if (pair.size() != 2 || !dayOk || day < 1 || day > maxDay ||
+                !QTime::fromString(pair.value(1), "HH:mm").isValid()) {
+                result.error = result.type == 6
+                    ? "Формат недели: <code>день;HH:mm</code>, где день от 1 до 7. Например: <code>1;09:00</code>."
+                    : "Формат месяца: <code>число;HH:mm</code>, где число от 1 до 31. Например: <code>15;09:00</code>.";
+                return result;
+            }
+        }
+    }
+
+    result.valid = true;
+    return result;
+}
+
+}
 
 TelegramBot::TelegramBot(dbmanager *dbMgr, settingsmanager *settingsMgr, QObject *parent)
     : QObject(parent)
@@ -170,6 +265,30 @@ void TelegramBot::setState(BotState state, const QString &statusText)
     m_state = state;
     m_statusText = statusText;
     emit stateChanged(m_state, m_statusText);
+}
+
+QString TelegramBot::getRepeatHelpText() const
+{
+    return
+        "🔁 <b>Повторные уведомления</b>\n\n"
+        "Отправьте одну строку в формате:\n"
+        "<code>режим частота [параметры]</code>\n\n"
+        "🎯 <b>Режимы:</b>\n"
+        "1 — до дедлайна\n"
+        "2 — после дедлайна\n"
+        "3 — до и после дедлайна\n\n"
+        "⏱️ <b>Частоты и примеры:</b>\n"
+        "0 — стандартные напоминания (60, 30 и 0 минут): <code>0</code>\n"
+        "1 — каждые 10 минут: <code>2 1</code>\n"
+        "2 — каждые 30 минут: <code>1 2</code>\n"
+        "3 — каждый час: <code>3 3</code>\n"
+        "4 — каждые 3 часа: <code>2 4</code>\n"
+        "5 — каждый день: <code>2 5 09:00</code>\n"
+        "6 — каждую неделю: <code>1 6 1;09:00</code>\n"
+        "7 — каждый месяц: <code>3 7 15;09:00</code>\n\n"
+        "📅 Для недели день: 1 — Пн, …, 7 — Вс.\n"
+        "🗓️ Для месяца укажите число от 1 до 31.\n"
+        "ℹ️ Старый формат без режима тоже принимается и считается режимом «после дедлайна».";
 }
 
 void TelegramBot::fetchBotInfo()
@@ -681,47 +800,36 @@ void TelegramBot::handleTaskCreationStep(qint64 chatId, const QString &text)
 
         session.deadline = deadline;
         session.step = TaskCreationStep::WaitingForRepeat;
-        sendMessage(chatId,
-                    "🔁 <b>Повтор уведомлений</b>\nВыберите тип: 0 — по стандарту, 1 — каждые 10 минут, 2 — каждые 30 минут, 3 — каждый час, 4 — каждые 3 часа, 5 — ежедневно, 6 — еженедельно, 7 — ежемесячно.\nДля типов 5–7 укажите время HH:mm, для 6–7 также день (неделя: 1–7; месяц: 1–31), например <code>6 1;09:00</code>. Для стандартного режима отправьте <code>0</code>.");
+        sendMessage(chatId, getRepeatHelpText());
         break;
     }
 
     case TaskCreationStep::WaitingForRepeat: {
-        QString input = text.trimmed();
-        const QStringList parts = input.split(' ', Qt::SkipEmptyParts);
-        bool ok = false;
-        int type = parts.value(0).toInt(&ok);
-        if (!ok || type < 0 || type > 7 || ((type >= 5) && parts.size() < 2)) {
-            sendMessage(chatId, "Введите номер повтора от 0 до 7; для 5–7 добавьте время, например <code>5 09:00</code>, <code>6 1;09:00</code> или <code>7 15;09:00</code>.");
+        const ParsedRepeatInput parsed = parseRepeatInput(text);
+        if (!parsed.valid) {
+            sendMessage(chatId, QString("⚠️ <b>Не удалось распознать повтор.</b>\n\n%1\n\n%2")
+                                     .arg(parsed.error, getRepeatHelpText()));
             return;
         }
-        QString value;
-        if (type == 5) value = parts.value(1);
-        else if (type == 6 || type == 7) value = parts.value(1);
-        if (type == 5 && !QTime::fromString(value, "HH:mm").isValid()) {
-            sendMessage(chatId, "Время нужно указать в формате HH:mm, например <code>09:00</code>."); return;
-        }
-        if (type == 6 || type == 7) {
-            QStringList pair = value.split(';');
-            bool dayOk = false; int day = pair.value(0).toInt(&dayOk);
-            if (pair.size() != 2 || !dayOk || day < 1 || day > (type == 6 ? 7 : 31) || !QTime::fromString(pair.value(1), "HH:mm").isValid()) {
-                sendMessage(chatId, "Формат: день;HH:mm. Для недели день 1–7, для месяца 1–31, например <code>1;09:00</code>."); return;
-            }
-        }
+
         task newTask;
         newTask.title = session.title;
         newTask.tags = session.tags;
         newTask.project_id = session.projectId;
         newTask.deadline = session.deadline;
-        newTask.repeat_type = type;
-        newTask.repeat_value = value;
+        newTask.repeat_type = parsed.type;
+        newTask.repeat_value = parsed.type == 0
+            ? QString()
+            : EncodeTaskRepeatValue(parsed.mode, parsed.value);
         newTask.is_completed = false;
+        newTask.last_notified = QDateTime();
 
         QString title = session.title;
         QString projectName = session.projectName.trimmed().isEmpty() ? "Без категории" : session.projectName;
 
-        if (m_dbManager) {
-            m_dbManager->AddTaskToDB(newTask);
+        if (!m_dbManager || !m_dbManager->AddTaskToDB(newTask)) {
+            sendMessage(chatId, "❌ Не удалось сохранить задачу в базе данных. Попробуйте ещё раз.");
+            return;
         }
 
         QString confirmMsg = QString("✅ Задача <b>«%1»</b> успешно создана!").arg(title.toHtmlEscaped());
@@ -1002,7 +1110,18 @@ void TelegramBot::processMessage(const QJsonObject &msgObj)
 
 void TelegramBot::sendMessage(qint64 chatId, const QString &text, const QJsonObject &customReplyMarkup)
 {
-    if (m_token.isEmpty() || chatId == 0) return;
+    sendMessageWithResult(chatId, text, customReplyMarkup, {});
+}
+
+void TelegramBot::sendMessageWithResult(qint64 chatId,
+                                        const QString &text,
+                                        const QJsonObject &customReplyMarkup,
+                                        const std::function<void(bool)> &completion)
+{
+    if (m_token.isEmpty() || chatId == 0) {
+        if (completion) completion(false);
+        return;
+    }
 
     QUrl url(QString("https://api.telegram.org/bot%1/sendMessage").arg(m_token));
     QNetworkRequest request(url);
@@ -1022,7 +1141,32 @@ void TelegramBot::sendMessage(qint64 chatId, const QString &text, const QJsonObj
     }
 
     QNetworkReply *reply = m_networkManager->post(request, QJsonDocument(payload).toJson());
-    connect(reply, &QNetworkReply::finished, reply, &QNetworkReply::deleteLater);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, chatId, completion]() {
+        bool success = reply->error() == QNetworkReply::NoError;
+        QString errorText;
+
+        const QByteArray responseData = reply->readAll();
+        const QJsonDocument responseDoc = QJsonDocument::fromJson(responseData);
+        if (responseDoc.isObject()) {
+            const QJsonObject response = responseDoc.object();
+            if (!response.contains("ok") || !response.value("ok").toBool()) {
+                success = false;
+                errorText = response.value("description").toString();
+            }
+        } else if (success) {
+            success = false;
+            errorText = "Некорректный ответ Telegram API";
+        }
+
+        if (!success) {
+            if (errorText.isEmpty()) errorText = reply->errorString();
+            log(QString("Ошибка отправки сообщения в Telegram (chat_id %1): %2")
+                    .arg(chatId).arg(errorText));
+        }
+
+        if (completion) completion(success);
+        reply->deleteLater();
+    });
 }
 
 void TelegramBot::ShowMessage(const QString &title, const QString &message)
@@ -1032,18 +1176,49 @@ void TelegramBot::ShowMessage(const QString &title, const QString &message)
 
 void TelegramBot::ShowMessage(const QString &title, const QString &message, int projectId)
 {
-    if (!m_isRunning || m_token.isEmpty() || !m_dbManager) return;
+    SendTaskReminder(title, message, projectId, {});
+}
 
-    QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribersForCategory(projectId);
-    if (subscribers.isEmpty()) return;
+bool TelegramBot::SendTaskReminder(const QString &title,
+                                   const QString &message,
+                                   int projectId,
+                                   const std::function<void(bool)> &completion)
+{
+    if (!m_isRunning || m_token.isEmpty() || !m_dbManager) {
+        if (completion) completion(false);
+        return false;
+    }
 
-    log(QString("Отправка напоминания о дедлайне: «%1» для %2 подписчик(ов)").arg(title).arg(subscribers.size()));
+    const QVector<qint64> subscribers = m_dbManager->GetTelegramSubscribersForCategory(projectId);
+    if (subscribers.isEmpty()) {
+        if (completion) completion(false);
+        return false;
+    }
 
-    QString formattedMessage = QString("⏰ <b>%1</b>\n%2").arg(title, message);
+    log(QString("Отправка напоминания: «%1» для %2 разрешённых подписчик(ов)")
+            .arg(title).arg(subscribers.size()));
+
+    const QString formattedMessage = QString("⏰ <b>%1</b>\n%2")
+        .arg(title.toHtmlEscaped(), message.toHtmlEscaped());
+
+    struct DeliveryState {
+        int remaining = 0;
+        int successful = 0;
+    };
+    const QSharedPointer<DeliveryState> state(new DeliveryState);
+    state->remaining = subscribers.size();
 
     for (qint64 chatId : subscribers) {
-        sendMessage(chatId, formattedMessage);
+        sendMessageWithResult(chatId, formattedMessage, {}, [state, completion](bool success) {
+            if (success) ++state->successful;
+            --state->remaining;
+            if (state->remaining == 0 && completion) {
+                completion(state->successful > 0);
+            }
+        });
     }
+
+    return true;
 }
 
 void TelegramBot::NotifyTaskCreated(const task &newTask, const QString &categoryName)
@@ -1144,6 +1319,7 @@ void TelegramBot::showTaskDetails(qint64 chatId, int taskId, int userIndex)
     QString categoryName = m_dbManager->GetProjectNameById(t.project_id);
     QString tagsDisplay = t.tags.trimmed().isEmpty() ? "<i>нет</i>" : QString("<code>%1</code>").arg(t.tags.trimmed().toHtmlEscaped());
     QString dlDisplay = t.deadline.isValid() ? t.deadline.toString("dd.MM.yyyy HH:mm") : "<i>нет</i>";
+    QString repeatDisplay = t.repeat_type == 0 ? "<i>по стандарту</i>" : t.getRepeatText().toHtmlEscaped();
     QString statusDisplay = t.is_completed ? "✅ Выполнена" : "⏳ В работе";
 
     QString card = QString("📋 <b>Информация о задаче #%1</b>\n\n").arg(userIndex);
@@ -1151,6 +1327,7 @@ void TelegramBot::showTaskDetails(qint64 chatId, int taskId, int userIndex)
     card += QString("📂 <b>Категория:</b> %1\n").arg(categoryName.toHtmlEscaped());
     card += QString("🏷️ <b>Метки:</b> %1\n").arg(tagsDisplay);
     card += QString("⏰ <b>Дедлайн:</b> %1\n").arg(dlDisplay);
+    card += QString("🔁 <b>Повтор:</b> %1\n").arg(repeatDisplay);
     card += QString("📊 <b>Статус:</b> %1\n\n").arg(statusDisplay);
     card += "<i>Выберите действие с помощью кнопок ниже:</i>";
 
@@ -1479,7 +1656,7 @@ void TelegramBot::processCallbackQuery(const QJsonObject &cbObj)
         session.taskId = taskId;
         session.field = TaskEditField::Repeat;
         m_taskEditSessions[chatId] = session;
-        sendMessage(chatId, "🔁 Введите тип повтора: 0 — отключить, 1–4 — интервалы; 5 HH:mm — ежедневно; 6 день;HH:mm — еженедельно (день 1–7); 7 день;HH:mm — ежемесячно (день 1–31). Например: <code>6 1;09:00</code>.", getCancelReplyKeyboard());
+        sendMessage(chatId, getRepeatHelpText(), getCancelReplyKeyboard());
         return;
     }
 }
@@ -1565,7 +1742,11 @@ void TelegramBot::handleTaskEditStep(qint64 chatId, const QString &text)
         }
 
         t.deadline = deadline;
-        m_dbManager->UpdateTaskChanged(t);
+        t.last_notified = QDateTime();
+        if (!m_dbManager->UpdateTaskChanged(t)) {
+            sendMessage(chatId, "❌ Не удалось обновить дедлайн в базе данных.", getMainReplyKeyboard());
+            break;
+        }
         m_taskEditSessions.remove(chatId);
         emit taskAdded();
         log(QString("Пользователь chat_id %1 изменил дедлайн задачи #%2").arg(chatId).arg(t.id));
@@ -1575,20 +1756,22 @@ void TelegramBot::handleTaskEditStep(qint64 chatId, const QString &text)
     }
 
     case TaskEditField::Repeat: {
-        const QStringList parts = trimmedText.split(' ', Qt::SkipEmptyParts);
-        bool ok = false;
-        const int type = parts.value(0).toInt(&ok);
-        if (!ok || type < 0 || type > 7 || (type >= 5 && parts.size() < 2)) {
-            sendMessage(chatId, "Введите тип от 0 до 7; для 5–7 укажите время/день, например <code>5 09:00</code> или <code>6 1;09:00</code>."); return;
+        const ParsedRepeatInput parsed = parseRepeatInput(trimmedText);
+        if (!parsed.valid) {
+            sendMessage(chatId, QString("⚠️ <b>Не удалось распознать повтор.</b>\n\n%1\n\n%2")
+                                     .arg(parsed.error, getRepeatHelpText()), getCancelReplyKeyboard());
+            return;
         }
-        const QString value = type >= 5 ? parts.value(1) : QString();
-        if (type == 5 && !QTime::fromString(value, "HH:mm").isValid()) { sendMessage(chatId, "Неверное время. Формат HH:mm."); return; }
-        if (type == 6 || type == 7) {
-            const QStringList pair = value.split(';'); bool dayOk = false; const int day = pair.value(0).toInt(&dayOk);
-            if (pair.size() != 2 || !dayOk || day < 1 || day > (type == 6 ? 7 : 31) || !QTime::fromString(pair.value(1), "HH:mm").isValid()) { sendMessage(chatId, "Формат: день;HH:mm, например <code>1;09:00</code>."); return; }
+
+        t.repeat_type = parsed.type;
+        t.repeat_value = parsed.type == 0 ? QString() : EncodeTaskRepeatValue(parsed.mode, parsed.value);
+        t.last_notified = QDateTime();
+        if (!m_dbManager->UpdateTaskChanged(t)) {
+            sendMessage(chatId, "❌ Не удалось обновить повтор в базе данных.", getCancelReplyKeyboard());
+            return;
         }
-        t.repeat_type = type; t.repeat_value = value; t.last_notified = QDateTime();
-        m_dbManager->UpdateTaskChanged(t); m_taskEditSessions.remove(chatId); emit taskAdded();
+        m_taskEditSessions.remove(chatId);
+        emit taskAdded();
         sendMessage(chatId, "✅ Повтор уведомлений обновлен.", getMainReplyKeyboard());
         break;
     }

@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <functional>
 
 #include <QHash>
 #include "inotifier.h"
@@ -70,6 +71,10 @@ public:
     // Реализация полиморфного интерфейса INotifier
     void ShowMessage(const QString &title, const QString &message) override;
     void ShowMessage(const QString &title, const QString &message, int projectId) override;
+    bool SendTaskReminder(const QString &title,
+                          const QString &message,
+                          int projectId,
+                          const std::function<void(bool)> &completion);
     void NotifyTaskCreated(const task &newTask, const QString &categoryName);
 
     void StartBot();
@@ -109,6 +114,11 @@ private:
     void processUpdate(const QJsonObject &updateObj);
     void processMessage(const QJsonObject &msgObj);
     void sendMessage(qint64 chatId, const QString &text, const QJsonObject &customReplyMarkup = QJsonObject());
+    void sendMessageWithResult(qint64 chatId,
+                               const QString &text,
+                               const QJsonObject &customReplyMarkup,
+                               const std::function<void(bool)> &completion);
+    QString getRepeatHelpText() const;
     void setState(BotState state, const QString &statusText);
     void log(const QString &text);
 

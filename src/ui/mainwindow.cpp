@@ -346,8 +346,18 @@ void MainWindow::initAddLayout()
     repeatCombo->addItem("Каждую неделю");            // 6
     repeatCombo->addItem("Каждый месяц");             // 7
 
+    repeatModeCombo = new QComboBox(inputContainer);
+    repeatModeCombo->setObjectName("repeatModeCombo");
+    repeatModeCombo->setToolTip("Когда отправлять повторные уведомления относительно дедлайна");
+    repeatModeCombo->addItem("До дедлайна", static_cast<int>(TaskRepeatMode::BeforeDeadline));
+    repeatModeCombo->addItem("После дедлайна", static_cast<int>(TaskRepeatMode::AfterDeadline));
+    repeatModeCombo->addItem("До и после дедлайна", static_cast<int>(TaskRepeatMode::BeforeAndAfter));
+    repeatModeCombo->setCurrentIndex(1);
+    repeatModeCombo->setVisible(false);
+
     repeatLayout->addWidget(repLabel);
     repeatLayout->addWidget(repeatCombo, 1);
+    repeatLayout->addWidget(repeatModeCombo, 1);
     inputLayout->addLayout(repeatLayout);
 
     // 4b. Дополнительные параметры повтора (время, день недели, число месяца)
@@ -394,6 +404,7 @@ void MainWindow::initAddLayout()
     inputLayout->addWidget(repeatDetailsWidget);
 
     connect(repeatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (repeatModeCombo) repeatModeCombo->setVisible(idx != 0);
         if (idx == 5) { // Каждый день
             repeatDetailsWidget->setVisible(true);
             repeatDetailsLabel->setText("Время:");
@@ -561,8 +572,24 @@ void MainWindow::initSettings()
         m_notify = value;
     });
 
+    QHBoxLayout *notifyGraceLayout = new QHBoxLayout();
+    QLabel *notifyGraceLabel = new QLabel("Окно опоздания повтора, минут:", notifyWidget);
+    notifyGraceLabel->setStyleSheet("color: #aaaaaa; font-size: 12px;");
+    QSpinBox *notifyGraceSpin = new QSpinBox(notifyWidget);
+    notifyGraceSpin->setRange(1, 1440);
+    notifyGraceSpin->setValue(m_settingManager->GetEndNotifyTaskValue());
+    notifyGraceSpin->setSuffix(" мин");
+    notifyGraceSpin->setToolTip("Сколько минут после запланированного времени разрешено отправить запоздалое уведомление");
+    connect(notifyGraceSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+        m_settingManager->SetEndNotifyTaskValue(value);
+    });
+    notifyGraceLayout->addWidget(notifyGraceLabel);
+    notifyGraceLayout->addWidget(notifyGraceSpin);
+    notifyGraceLayout->addStretch();
+
     notifyLayout->addWidget(notifyLabel);
     notifyLayout->addWidget(notifyCheck);
+    notifyLayout->addLayout(notifyGraceLayout);
 
     // 4. Задачи (скрытие выполненных)
     bool hideCompleted = m_settingManager->GetHideCompletedTasks();
@@ -733,6 +760,10 @@ void MainWindow::onAddTaskButtonOnClick()
         labelInput->clear();
         deadlineInput->setDateTime(QDateTime::currentDateTime().addDays(1));
         if (repeatCombo) repeatCombo->setCurrentIndex(0);
+        if (repeatModeCombo) {
+            repeatModeCombo->setCurrentIndex(1);
+            repeatModeCombo->setVisible(false);
+        }
         if (repeatTimeEdit) repeatTimeEdit->setTime(QTime::currentTime());
         if (repeatDayOfMonthSpin) repeatDayOfMonthSpin->setValue(QDate::currentDate().day());
         if (repeatDayOfWeekCombo) repeatDayOfWeekCombo->setCurrentIndex(QDate::currentDate().dayOfWeek() - 1);
@@ -770,12 +801,14 @@ void MainWindow::onAddTaskButtonToDBOnClick()
         QString tStr = repeatTimeEdit ? repeatTimeEdit->time().toString("HH:mm") : "12:00";
         repeatVal = QString("%1;%2").arg(dayOfMonth).arg(tStr);
     }
-    addtask.repeat_value = repeatVal;
-    addtask.last_notified = QDateTime::currentDateTime();
+    const TaskRepeatMode repeatMode = repeatModeCombo
+        ? static_cast<TaskRepeatMode>(repeatModeCombo->currentData().toInt())
+        : TaskRepeatMode::AfterDeadline;
+    addtask.repeat_value = repeatIdx == 0 ? QString() : EncodeTaskRepeatValue(repeatMode, repeatVal);
+    addtask.last_notified = QDateTime();
 
     if (!addtask.title.isEmpty()) {
-        m_dbmanager->AddTaskToDB(addtask);
-        if (m_telegramBot) {
+        if (m_dbmanager->AddTaskToDB(addtask) && m_telegramBot) {
             m_telegramBot->NotifyTaskCreated(addtask, catText.isEmpty() ? "Без категории" : catText);
         }
     }
@@ -785,6 +818,10 @@ void MainWindow::onAddTaskButtonToDBOnClick()
     categoryCombo->setCurrentIndex(-1);
     categoryCombo->setEditText("");
     if (repeatCombo) repeatCombo->setCurrentIndex(0);
+    if (repeatModeCombo) {
+        repeatModeCombo->setCurrentIndex(1);
+        repeatModeCombo->setVisible(false);
+    }
     if (repeatDetailsWidget) repeatDetailsWidget->setVisible(false);
     inputContainer->setVisible(false);
     UpdateAllList();
@@ -1096,6 +1133,107 @@ setting MainWindow::GetSettingByKey(QString key)
     return {};
 }
 
+namespace {
+
+bool repeatModeAllows(TaskRepeatMode mode, bool beforeDeadline)
+{
+    if (mode == TaskRepeatMode::BeforeAndAfter) return true;
+    if (beforeDeadline) return mode == TaskRepeatMode::BeforeDeadline;
+    return mode == TaskRepeatMode::AfterDeadline;
+}
+
+bool isSameRepeatOccurrence(const QDateTime &left, const QDateTime &right)
+{
+    return left.isValid() && right.isValid() &&
+           left.date() == right.date() &&
+           left.time().hour() == right.time().hour() &&
+           left.time().minute() == right.time().minute();
+}
+
+QDateTime makeLocalDateTime(const QDate &date, const QTime &time)
+{
+    return QDateTime(date, time);
+}
+
+}
+
+MainWindow::RepeatNotificationDue MainWindow::GetRepeatNotificationDue(const task &t,
+                                                                         const QDateTime &now) const
+{
+    RepeatNotificationDue result;
+    if (t.repeat_type < 1 || t.repeat_type > 7) return result;
+
+    const TaskRepeatMode mode = GetTaskRepeatMode(t.repeat_value);
+    const QString scheduleValue = GetTaskRepeatScheduleValue(t.repeat_value);
+    const bool hasDeadline = t.deadline.isValid();
+    const bool beforeDeadline = hasDeadline && now < t.deadline;
+
+    if (t.repeat_type <= 4) {
+        const int intervalMinutes = t.repeat_type == 1 ? 10
+            : t.repeat_type == 2 ? 30
+            : t.repeat_type == 3 ? 60
+            : 180;
+
+        if (hasDeadline && !repeatModeAllows(mode, beforeDeadline)) return result;
+
+        // A task with both phases receives one transition reminder at the
+        // deadline even if the previous pre-deadline reminder was recent.
+        const bool crossedDeadline = hasDeadline && !beforeDeadline &&
+            t.last_notified.isValid() && t.last_notified < t.deadline;
+        if (hasDeadline && !beforeDeadline &&
+            (mode == TaskRepeatMode::AfterDeadline || mode == TaskRepeatMode::BeforeAndAfter) &&
+            (!t.last_notified.isValid() || crossedDeadline)) {
+            result.due = true;
+            result.occurrence = now;
+            return result;
+        }
+
+        if (!t.last_notified.isValid() || t.last_notified.secsTo(now) >= intervalMinutes * 60) {
+            result.due = true;
+            result.occurrence = now;
+        }
+        return result;
+    }
+
+    QStringList parts = scheduleValue.split(';');
+    QTime targetTime;
+    QDate occurrenceDate = now.date();
+
+    if (t.repeat_type == 5) {
+        targetTime = QTime::fromString(scheduleValue, "HH:mm");
+    } else if (t.repeat_type == 6) {
+        const int targetDay = parts.value(0).toInt();
+        targetTime = QTime::fromString(parts.value(1), "HH:mm");
+        if (targetDay < 1 || targetDay > 7) return result;
+        occurrenceDate = now.date().addDays(targetDay - now.date().dayOfWeek());
+    } else {
+        bool dayOk = false;
+        const int requestedDay = parts.value(0).toInt(&dayOk);
+        targetTime = QTime::fromString(parts.value(1), "HH:mm");
+        if (!dayOk || requestedDay < 1 || requestedDay > 31) return result;
+        const int actualDay = qMin(requestedDay, QDate(now.date().year(), now.date().month(), 1).daysInMonth());
+        occurrenceDate = QDate(now.date().year(), now.date().month(), actualDay);
+    }
+
+    if (!targetTime.isValid() || !occurrenceDate.isValid()) return result;
+    const QDateTime occurrence = makeLocalDateTime(occurrenceDate, targetTime);
+    if (occurrence > now) return result;
+
+    const int graceMinutes = m_settingManager ? m_settingManager->GetEndNotifyTaskValue() : 30;
+    if (occurrence.secsTo(now) > graceMinutes * 60) return result;
+
+    if (hasDeadline) {
+        const bool occurrenceBeforeDeadline = occurrence < t.deadline;
+        if (!repeatModeAllows(mode, occurrenceBeforeDeadline)) return result;
+    }
+
+    if (isSameRepeatOccurrence(t.last_notified, occurrence)) return result;
+
+    result.due = true;
+    result.occurrence = occurrence;
+    return result;
+}
+
 void MainWindow::CheckDeadlines()
 {
     if (!m_notify)
@@ -1136,76 +1274,46 @@ void MainWindow::CheckDeadlines()
                 }
             }
         }
-        else
-        {
-            // Повторные напоминания разрешены только после дедлайна или без дедлайна.
-            if (t.deadline.isValid() && now < t.deadline) continue;
+        else {
+            if (m_pendingRepeatNotifications.contains(t.id)) continue;
 
-            // 2. Обработка повторения уведомления
-            bool shouldNotify = false;
-            int intervalMinutes = 0;
+            const RepeatNotificationDue due = GetRepeatNotificationDue(t, now);
+            if (!due.due || !m_telegramBot) continue;
 
-            if (t.repeat_type == 1) intervalMinutes = 10;       // Каждые 10 минут
-            else if (t.repeat_type == 2) intervalMinutes = 30;  // Каждые 30 минут
-            else if (t.repeat_type == 3) intervalMinutes = 60;  // Каждый час
-            else if (t.repeat_type == 4) intervalMinutes = 180; // Каждые 3 часа
-
-            if (intervalMinutes > 0)
-            {
-                if (!t.last_notified.isValid()) {
-                    shouldNotify = true;
-                } else {
-                    qint64 secsSince = t.last_notified.secsTo(now);
-                    if (secsSince >= intervalMinutes * 60) {
-                        shouldNotify = true;
-                    }
-                }
+            QString mes = QString("🔔 Напоминание: «%1»").arg(t.title);
+            if (t.deadline.isValid()) {
+                mes += QString(" (до %1)").arg(t.deadline.toString("dd.MM.yyyy HH:mm"));
             }
-            else if (t.repeat_type == 5) // Каждый день (HH:mm)
-            {
-                QTime targetTime = QTime::fromString(t.repeat_value, "HH:mm");
-                if (targetTime.isValid()) {
-                    if (now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
-                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
-                            shouldNotify = true;
+
+            m_pendingRepeatNotifications.insert(t.id);
+            const int taskId = t.id;
+            const QDateTime occurrence = due.occurrence;
+            const bool queued = m_telegramBot->SendTaskReminder(
+                "AirTask", mes, t.project_id,
+                [this, taskId, occurrence](bool delivered) {
+                    m_pendingRepeatNotifications.remove(taskId);
+                    if (!delivered || !m_dbmanager->UpdateTaskLastNotified(taskId, occurrence)) {
+                        return;
+                    }
+                    for (task &currentTask : m_task) {
+                        if (currentTask.id == taskId) {
+                            currentTask.last_notified = occurrence;
+                            break;
                         }
                     }
-                }
-            }
-            else if (t.repeat_type == 6) // Каждую неделю (деньНедели;HH:mm)
-            {
-                QStringList parts = t.repeat_value.split(';');
-                int targetDay = parts.value(0).toInt();
-                QTime targetTime = QTime::fromString(parts.size() > 1 ? parts.value(1) : "", "HH:mm");
-                if (targetDay >= 1 && targetDay <= 7 && targetTime.isValid()) {
-                    if (now.date().dayOfWeek() == targetDay && now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
-                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
-                            shouldNotify = true;
-                        }
-                    }
-                }
-            }
-            else if (t.repeat_type == 7) // Каждый месяц (число;HH:mm)
-            {
-                QStringList parts = t.repeat_value.split(';');
-                int targetDayOfMonth = parts.value(0).toInt();
-                QTime targetTime = QTime::fromString(parts.size() > 1 ? parts.value(1) : "", "HH:mm");
-                if (targetDayOfMonth >= 1 && targetDayOfMonth <= 31 && targetTime.isValid()) {
-                    if (now.date().day() == targetDayOfMonth && now.time().hour() == targetTime.hour() && now.time().minute() == targetTime.minute()) {
-                        if (!t.last_notified.isValid() || t.last_notified.date() != now.date() || t.last_notified.time().minute() != now.time().minute()) {
-                            shouldNotify = true;
-                        }
-                    }
-                }
-            }
+                    UpdateListTask(false);
+                });
 
-            if (shouldNotify) {
-                QString mes = QString("🔔 Напоминание: «%1»").arg(t.title);
-                if (t.deadline.isValid()) {
-                    mes += QString(" (до %1)").arg(t.deadline.toString("dd.MM.yyyy HH:mm"));
+            if (!queued) {
+                m_pendingRepeatNotifications.remove(t.id);
+            } else {
+                // Tray and console remain useful, but they no longer decide
+                // whether the Telegram repeat was successfully delivered.
+                for (INotifier *notifier : m_notifiers) {
+                    if (notifier && notifier != m_telegramBot) {
+                        notifier->ShowMessage("AirTask", mes, t.project_id);
+                    }
                 }
-                SendMesToNotifiers(mes, t.project_id);
-                m_dbmanager->UpdateTaskLastNotified(t.id, now);
             }
         }
     }

@@ -32,10 +32,10 @@ public:
     void UpdateTasks(QVector<task> &m_tasks, int orderProjectId = OrderProjectAll);
     bool GetTaskById(int id, task &outTask);
     QString GetProjectNameById(int projectId);
-    void AddTaskToDB(task newTask);
+    bool AddTaskToDB(task newTask);
     void CompleteTask(bool complete, task &cTask);
-    void UpdateTaskChanged(task t);
-    void UpdateTaskLastNotified(int taskId, const QDateTime &dt);
+    bool UpdateTaskChanged(task t);
+    bool UpdateTaskLastNotified(int taskId, const QDateTime &dt);
     void DeleteTaskFromDB(task t);
 
     void AddTaskOrder(int taskId, int projectId, int numpp);

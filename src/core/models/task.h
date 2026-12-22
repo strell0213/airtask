@@ -15,18 +15,28 @@ enum class TaskRepeatType : int {
     Monthly = 7      // "Каждый месяц"
 };
 
+enum class TaskRepeatMode : int {
+    BeforeDeadline = 0,
+    AfterDeadline = 1,
+    BeforeAndAfter = 2
+};
+
+// repeat_value historically contained only the schedule value (for example
+// "09:00" or "1;09:00").  The mode is now stored as a small prefix so old
+// databases remain readable without a runtime schema migration.
+TaskRepeatMode GetTaskRepeatMode(const QString &storedValue);
+QString GetTaskRepeatScheduleValue(const QString &storedValue);
+QString EncodeTaskRepeatValue(TaskRepeatMode mode, const QString &scheduleValue);
+QString GetTaskRepeatModeText(TaskRepeatMode mode);
+
 class task
 {
 private:
 
 public:
-    int id;
-    int project_id;
     int id = 0;
     int project_id = -1;
     QString title;
-    int numpp;
-    bool is_completed;
     int numpp = 0;
     bool is_completed = false;
     QDateTime deadline;

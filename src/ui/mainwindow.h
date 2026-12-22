@@ -3,6 +3,8 @@
 
 #include <QMainWindow>
 #include <QVector>
+#include <QMap>
+#include <QSet>
 #include <QVBoxLayout>
 #include <QLineEdit>
 #include <QComboBox>
@@ -83,6 +85,7 @@ private:
     QDateTimeEdit *deadlineInput;
     QPushButton *btnCalendar;
     QComboBox *repeatCombo = nullptr;
+    QComboBox *repeatModeCombo = nullptr;
     QWidget *repeatDetailsWidget = nullptr;
     QTimeEdit *repeatTimeEdit = nullptr;
     QComboBox *repeatDayOfWeekCombo = nullptr;
@@ -141,6 +144,12 @@ private:
     bool m_notify;
     QTimer *m_notifyTimer;
     void CheckDeadlines();
+    struct RepeatNotificationDue {
+        bool due = false;
+        QDateTime occurrence;
+    };
+    RepeatNotificationDue GetRepeatNotificationDue(const task &t, const QDateTime &now) const;
     QMap<int, QSet<int>> m_notifiedTasks;
+    QSet<int> m_pendingRepeatNotifications;
 };
 #endif // MAINWINDOW_H
