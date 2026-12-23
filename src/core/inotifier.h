@@ -20,6 +20,10 @@ public:
      * Каждый класс-наследник ОБЯЗАН переопределить этот метод по-своему.
      */
     virtual void ShowMessage(const QString &title, const QString &message) = 0;
+    virtual void ShowMessage(const QString &title, const QString &message, int projectId) {
+        Q_UNUSED(projectId);
+        ShowMessage(title, message);
+    }
 };
 
 #endif // INOTIFIER_H

@@ -38,8 +38,14 @@ public:
     void SetWindowHeight(int h);
     void SetWindowSize(int w, int h);
 
+    bool GetWindowMinimized();
+    void SetWindowMinimized(bool minimized);
+
     bool GetNotify();
     void SetNotify(bool enable);
+
+    int GetEndNotifyTaskValue();
+    void SetEndNotifyTaskValue(int minutes);
 
     bool GetStartUp();
     void SetStartUp(bool enable);
@@ -56,6 +62,12 @@ public:
     void SetCategoryHiddenFromAll(int categoryId, bool hidden);
     void SetHiddenFromAllCategoryIds(const QSet<int> &ids);
     bool IsCategoryHiddenFromAll(int categoryId);
+
+    QString GetTelegramToken();
+    void SetTelegramToken(const QString &token);
+
+    bool GetTelegramAutoStart();
+    void SetTelegramAutoStart(bool enable);
 };
 
 #endif // SETTINGSMANAGER_H

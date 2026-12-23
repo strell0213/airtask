@@ -3,6 +3,8 @@
 
 #include <QMainWindow>
 #include <QVector>
+#include <QMap>
+#include <QSet>
 #include <QVBoxLayout>
 #include <QLineEdit>
 #include <QComboBox>
@@ -17,11 +19,17 @@
 #include "../src/core/traymanager.h"
 #include "../src/core/inotifier.h"
 #include "../src/core/consolenotifier.h"
+#include "../src/core/telegrambot.h"
+#include "../src/ui/telegramdialog.h"
 #include "../src/ui/taskitem.h"
 #include "../src/core/settingsmanager.h"
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QTimer>
+#include <QTimeEdit>
+#include <QSpinBox>
+#include <QLabel>
+
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -42,6 +50,11 @@ public:
     void UpdateSettings();
     void UpdateCategorySettings();
     void ReorderTasks(QList<taskItem*> items, int projectId);
+
+    bool isSavedMinimized() const;
+    void showWindow();
+    void hideWindow();
+    void saveWindowState(bool minimized);
 private slots:
     void onTaskOrderChanged();
 protected:
@@ -71,14 +84,24 @@ private:
     QComboBox *categoryCombo;
     QDateTimeEdit *deadlineInput;
     QPushButton *btnCalendar;
+    QComboBox *repeatCombo = nullptr;
+    QComboBox *repeatModeCombo = nullptr;
+    QWidget *repeatDetailsWidget = nullptr;
+    QTimeEdit *repeatTimeEdit = nullptr;
+    QComboBox *repeatDayOfWeekCombo = nullptr;
+    QSpinBox *repeatDayOfMonthSpin = nullptr;
+    QLabel *repeatDetailsLabel = nullptr;
     QHBoxLayout *tabsLayout;
     QButtonGroup *m_filterGroup;
 
     //трей и уведомления (полиморфизм)
     traymanager *m_traymanager;
+    TelegramBot *m_telegramBot = nullptr;
+    TelegramDialog *m_telegramDialog = nullptr;
     QVector<INotifier*> m_notifiers; // Список полиморфных уведомителей (INotifier*)
 
-    void SendMesToNotifiers();
+    void SendMesToNotifiers(const QString &mes, int projectId = -1);
+    void onTelegramButtonOnClick();
 
     //перемещение окна
     bool m_dragging = false;
@@ -121,6 +144,12 @@ private:
     bool m_notify;
     QTimer *m_notifyTimer;
     void CheckDeadlines();
+    struct RepeatNotificationDue {
+        bool due = false;
+        QDateTime occurrence;
+    };
+    RepeatNotificationDue GetRepeatNotificationDue(const task &t, const QDateTime &now) const;
     QMap<int, QSet<int>> m_notifiedTasks;
+    QSet<int> m_pendingRepeatNotifications;
 };
 #endif // MAINWINDOW_H

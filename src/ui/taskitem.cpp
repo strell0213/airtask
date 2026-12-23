@@ -73,8 +73,17 @@ taskItem::taskItem(task t, dbmanager *dbm, QWidget *parent) : QWidget(parent)
         m_deadlineLabel->setVisible(false);
     }
 
+    QLabel *repeatLabel = new QLabel(this);
+    repeatLabel->setObjectName("repeatBadgeLabel");
+    repeatLabel->setText("🔁 " + m_Task.getRepeatText());
+    repeatLabel->setStyleSheet("color: #a29bfe; background-color: rgba(162, 155, 254, 0.12); border: 1px solid rgba(162, 155, 254, 0.4); border-radius: 4px; padding: 2px 6px; font-size: 11px;");
+    if (m_Task.repeat_type == 0) {
+        repeatLabel->setVisible(false);
+    }
+
     textHLayout->addWidget(tagLabel);
     textHLayout->addWidget(m_deadlineLabel);
+    textHLayout->addWidget(repeatLabel);
     textHLayout->addStretch();
 
     textLayout->addWidget(m_titleLabel);
@@ -254,8 +263,10 @@ void taskItem::ShowDatePickerForEditDeadline()
 
     // Календарь
     QCalendarWidget *calendar = new QCalendarWidget(popup);
-    if (!m_Task.deadline.isNull()) {
+    if (m_Task.deadline.isValid()) {
         calendar->setSelectedDate(m_Task.deadline.date());
+    } else {
+        calendar->setSelectedDate(QDate::currentDate());
     }
     layout->addWidget(calendar);
 
@@ -263,8 +274,10 @@ void taskItem::ShowDatePickerForEditDeadline()
     QHBoxLayout *timeLayout = new QHBoxLayout();
     QLabel *timeLabel = new QLabel("Время:", popup);
     QTimeEdit *timeEdit = new QTimeEdit(popup);
-    if (!m_Task.deadline.isNull()) {
+    if (m_Task.deadline.isValid()) {
         timeEdit->setTime(m_Task.deadline.time());
+    } else {
+        timeEdit->setTime(QTime::currentTime());
     }
     timeEdit->setDisplayFormat("HH:mm");
     timeLayout->addWidget(timeLabel);
@@ -282,6 +295,7 @@ void taskItem::ShowDatePickerForEditDeadline()
 
         m_Task.deadline.setDate(selected.date());
         m_Task.deadline.setTime(selected.time());
+        m_Task.last_notified = QDateTime();
         m_db->UpdateTaskChanged(m_Task);
 
         popup->close();

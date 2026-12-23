@@ -30,9 +30,12 @@ public:
     bool ChangeDatabasePath(const QString &newDir);
 
     void UpdateTasks(QVector<task> &m_tasks, int orderProjectId = OrderProjectAll);
-    void AddTaskToDB(task newTask);
+    bool GetTaskById(int id, task &outTask);
+    QString GetProjectNameById(int projectId);
+    bool AddTaskToDB(task newTask);
     void CompleteTask(bool complete, task &cTask);
-    void UpdateTaskChanged(task t);
+    bool UpdateTaskChanged(task t);
+    bool UpdateTaskLastNotified(int taskId, const QDateTime &dt);
     void DeleteTaskFromDB(task t);
 
     void AddTaskOrder(int taskId, int projectId, int numpp);
@@ -53,6 +56,29 @@ public:
     void CheckSettings(QVector<setting> &settings);
     void AddSetting(QString name, QString value);
     void UpdateSetting(setting s);
+
+    // Telegram Bot Users
+    struct TelegramUserInfo {
+        int id = 0;
+        qint64 chatId = 0;
+        QString username;
+        QString firstName;
+        QString authDate;
+    };
+
+    QVector<qint64> GetTelegramSubscribers();
+    QVector<TelegramUserInfo> GetTelegramUsers();
+    bool AddTelegramUser(qint64 chatId, const QString &username, const QString &firstName);
+    bool RemoveTelegramUser(qint64 chatId);
+    bool IsTelegramUserAuthorized(qint64 chatId);
+
+    // Telegram Category Notification Settings
+    int GetTelegramUserIdByChatId(qint64 chatId);
+    bool IsCategoryActiveForTelegramUser(qint64 chatId, int categoryId);
+    bool SetCategoryActiveForTelegramUser(qint64 chatId, int categoryId, bool active);
+    bool ToggleCategoryActiveForTelegramUser(qint64 chatId, int categoryId);
+    QVector<qint64> GetTelegramSubscribersForCategory(int categoryId);
 };
 
 #endif // DBMANAGER_H
+

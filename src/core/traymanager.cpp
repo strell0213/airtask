@@ -23,8 +23,13 @@ void traymanager::createTrayIcon(MainWindow *mainWindow) {
         mainWindow->show();
         mainWindow->raise();
         mainWindow->activateWindow();
+        mainWindow->showWindow();
     });
     QAction::connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+    QAction::connect(quitAction, &QAction::triggered, mainWindow, [mainWindow]() {
+        mainWindow->saveWindowState(!mainWindow->isVisible() || mainWindow->isMinimized());
+        qApp->quit();
+    });
 
     trayMenu->addAction(restoreAction);
     trayMenu->addSeparator();
@@ -37,10 +42,12 @@ void traymanager::createTrayIcon(MainWindow *mainWindow) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
             if (mainWindow->isVisible() && !mainWindow->isMinimized()) {
                 mainWindow->hide();
+                mainWindow->hideWindow();
             } else {
                 mainWindow->show();
                 mainWindow->raise();
                 mainWindow->activateWindow();
+                mainWindow->showWindow();
             }
         }
     });

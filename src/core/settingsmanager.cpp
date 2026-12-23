@@ -36,6 +36,10 @@ void settingsmanager::CheckSettings()
         settings.setValue("General/Notify", true);
         changed = true;
     }
+    if (!settings.contains("General/EndNotifyTaskValue") && !settings.contains("EndNotifyTaskValue")) {
+        settings.setValue("General/EndNotifyTaskValue", 30);
+        changed = true;
+    }
     if (!settings.contains("General/StartUp") && !settings.contains("StartUp")) {
         settings.setValue("General/StartUp", false);
         changed = true;
@@ -52,12 +56,24 @@ void settingsmanager::CheckSettings()
         settings.setValue("General/WindowHeight", 510);
         changed = true;
     }
+    if (!settings.contains("General/IsMinimized") && !settings.contains("IsMinimized")) {
+        settings.setValue("General/IsMinimized", false);
+        changed = true;
+    }
     if (!settings.contains("Categories/HiddenCategories")) {
         settings.setValue("Categories/HiddenCategories", QStringList());
         changed = true;
     }
     if (!settings.contains("Categories/HiddenFromAll")) {
         settings.setValue("Categories/HiddenFromAll", QStringList());
+        changed = true;
+    }
+    if (!settings.contains("Telegram/Token")) {
+        settings.setValue("Telegram/Token", "");
+        changed = true;
+    }
+    if (!settings.contains("Telegram/AutoStart")) {
+        settings.setValue("Telegram/AutoStart", false);
         changed = true;
     }
 
@@ -210,6 +226,22 @@ void settingsmanager::SetNotify(bool enable)
     settings.sync();
 }
 
+int settingsmanager::GetEndNotifyTaskValue()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return qBound(1, settings.value("General/EndNotifyTaskValue",
+                                     settings.value("EndNotifyTaskValue", 30)).toInt(), 1440);
+}
+
+void settingsmanager::SetEndNotifyTaskValue(int minutes)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("General/EndNotifyTaskValue", qBound(1, minutes, 1440));
+    settings.sync();
+}
+
 bool settingsmanager::GetStartUp()
 {
     EnsureSettingsFileExists();
@@ -268,6 +300,21 @@ void settingsmanager::SetWindowSize(int w, int h)
     if (h < 300) h = 300;
     settings.setValue("General/WindowWidth", w);
     settings.setValue("General/WindowHeight", h);
+    settings.sync();
+}
+
+bool settingsmanager::GetWindowMinimized()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return settings.value("General/IsMinimized", settings.value("IsMinimized", false)).toBool();
+}
+
+void settingsmanager::SetWindowMinimized(bool minimized)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("General/IsMinimized", minimized);
     settings.sync();
 }
 
@@ -386,6 +433,36 @@ void settingsmanager::SetHiddenFromAllCategoryIds(const QSet<int> &ids)
 bool settingsmanager::IsCategoryHiddenFromAll(int categoryId)
 {
     return GetHiddenFromAllCategoryIds().contains(categoryId);
+}
+
+QString settingsmanager::GetTelegramToken()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return settings.value("Telegram/Token", "").toString().trimmed();
+}
+
+void settingsmanager::SetTelegramToken(const QString &token)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("Telegram/Token", token.trimmed());
+    settings.sync();
+}
+
+bool settingsmanager::GetTelegramAutoStart()
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    return settings.value("Telegram/AutoStart", false).toBool();
+}
+
+void settingsmanager::SetTelegramAutoStart(bool enable)
+{
+    EnsureSettingsFileExists();
+    QSettings settings(GetSettingsFilePath(), QSettings::IniFormat);
+    settings.setValue("Telegram/AutoStart", enable);
+    settings.sync();
 }
 
 

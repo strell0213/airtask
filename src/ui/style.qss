@@ -87,40 +87,96 @@ QLabel#tagShopping {
 }
 
 #inputContainer {
-    background-color: transparent;
-    border-bottom: 1px solid #2d323b;
+    background-color: #242831;
+    border: 1px solid #363d4a;
+    border-radius: 8px;
     margin-bottom: 10px;
 }
 
-#taskInput, #labelInput, #deadlineInput {
-    background-color: #252a33;
+#taskInput {
+    background-color: #1a1d24;
     border: 1px solid #3d434f;
     border-radius: 6px;
-    padding: 8px;
+    padding: 8px 10px;
     color: white;
-    margin-bottom: 5px;
+    font-size: 13px;
 }
 
 #taskInput:focus {
     border-color: #4da6ff;
 }
 
-QComboBox {
-    background-color: #252a33;
+#labelInput, #deadlineInput, #repeatTimeEdit, #repeatDayOfMonthSpin {
+    background-color: #1a1d24;
     border: 1px solid #3d434f;
     border-radius: 6px;
-    padding: 5px;
+    padding: 6px 8px;
+    color: white;
+    font-size: 12px;
+}
+
+#labelInput:focus, #deadlineInput:focus, #repeatTimeEdit:focus, #repeatDayOfMonthSpin:focus {
+    border-color: #4da6ff;
+}
+
+#btnCalendar {
+    background-color: #2d323b;
+    border: 1px solid #3d434f;
+    border-radius: 6px;
+    color: white;
+    font-size: 14px;
+}
+
+#btnCalendar:hover {
+    background-color: #3d434f;
+}
+
+QComboBox {
+    background-color: #1a1d24;
+    border: 1px solid #3d434f;
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: white;
+    font-size: 12px;
+}
+
+QComboBox:focus {
+    border-color: #4da6ff;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #1e2229;
+    border: 1px solid #3d434f;
+    selection-background-color: #2d323b;
     color: white;
 }
 
 #PBAddTaskToDB {
-    background-color: #252a33;
+    background-color: #2980b9;
+    border: 1px solid #3498db;
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: bold;
+    color: white;
+}
+
+#PBAddTaskToDB:hover {
+    background-color: #3498db;
+}
+
+#PBCancelAddTask {
+    background-color: #2d323b;
     border: 1px solid #3d434f;
     border-radius: 6px;
-    padding: 8px;
-    font-size: 14px;
+    padding: 6px 12px;
+    font-size: 13px;
+    color: #cccccc;
+}
+
+#PBCancelAddTask:hover {
+    background-color: #3d434f;
     color: white;
-    margin-bottom: 5px;
 }
 
 taskItem {
